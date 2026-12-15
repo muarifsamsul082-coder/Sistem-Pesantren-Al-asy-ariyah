@@ -1,4 +1,5 @@
 import React from 'react';
+import ModalPortal from './ModalPortal';
 import { 
   Shield, 
   FileText, 
@@ -2095,10 +2096,11 @@ export default function StaffDashboard({
       {/* MODAL INPUT DATA SANTRI (STREAMLINED, TIDAK RIBET, SESUAI JABATAN)          */}
       {/* ========================================================================= */}
       {showAddModal && (
-        <div 
-          onClick={() => setShowAddModal(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
-        >
+        <ModalPortal>
+          <div 
+            onClick={() => setShowAddModal(false)}
+            className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
+          >
           <div 
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200 flex flex-col my-auto mx-auto max-h-[92vh] animate-fade-in text-xs font-sans"
@@ -2544,17 +2546,19 @@ export default function StaffDashboard({
 
             </form>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
       {/* ========================================================================= */}
       {/* POPUP SLIP CETAK: 1. SURAT IZIN KELUAR KEAMANAN                            */}
       {/* ========================================================================= */}
       {printSecurityTarget && (
-        <div 
-          onClick={() => setPrintSecurityTarget(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
-        >
+        <ModalPortal>
+          <div 
+            onClick={() => setPrintSecurityTarget(null)}
+            className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
+          >
           <div 
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl shadow-2xl p-6 max-w-lg w-full font-serif border border-emerald-100 relative my-auto mx-auto max-h-[92vh] overflow-y-auto animate-fade-in text-xs"
@@ -2658,17 +2662,19 @@ export default function StaffDashboard({
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
       {/* ========================================================================= */}
       {/* POPUP SLIP CETAK: 2. SURAT KEPUTUSAN SANKSI TA'ZIR KETERTIBAN              */}
       {/* ========================================================================= */}
       {printDisciplineTarget && (
-        <div 
-          onClick={() => setPrintDisciplineTarget(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
-        >
+        <ModalPortal>
+          <div 
+            onClick={() => setPrintDisciplineTarget(null)}
+            className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
+          >
           <div 
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl shadow-2xl p-6 max-w-lg w-full font-serif border border-indigo-100 relative my-auto mx-auto max-h-[92vh] overflow-y-auto animate-fade-in text-xs"
@@ -2771,17 +2777,19 @@ export default function StaffDashboard({
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
       {/* ========================================================================= */}
       {/* POPUP SLIP CETAK: 3. SURAT KETERANGAN SAKIT POSKESTREN                    */}
       {/* ========================================================================= */}
       {printHealthTarget && (
-        <div 
-          onClick={() => setPrintHealthTarget(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
-        >
+        <ModalPortal>
+          <div 
+            onClick={() => setPrintHealthTarget(null)}
+            className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
+          >
           <div 
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl shadow-2xl p-6 max-w-lg w-full font-serif border border-rose-100 relative my-auto mx-auto max-h-[92vh] overflow-y-auto animate-fade-in text-xs"
@@ -2888,13 +2896,15 @@ export default function StaffDashboard({
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
       {/* CONFIRMATION MODAL FOR DELETE */}
       {deleteConfirmTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs font-sans overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl border border-slate-200 my-auto mx-auto max-h-[90vh] overflow-y-auto">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-xs font-sans overflow-y-auto">
+            <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl border border-slate-200 my-auto mx-auto max-h-[88dvh] overflow-y-auto animate-fade-in">
             <div className="h-12 w-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
               <Trash2 className="h-6 w-6" />
             </div>
@@ -2921,7 +2931,8 @@ export default function StaffDashboard({
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
     </div>

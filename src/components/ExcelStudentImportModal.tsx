@@ -2,6 +2,7 @@ import React from 'react';
 import { X, Upload, Download, FileSpreadsheet, AlertCircle, CheckCircle2, RefreshCw, FileText } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Student } from '../types';
+import ModalPortal from './ModalPortal';
 
 interface ExcelStudentImportModalProps {
   isOpen: boolean;
@@ -287,8 +288,9 @@ export default function ExcelStudentImportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto animate-fade-in">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 flex flex-col my-auto mx-auto max-h-[90vh] overflow-hidden text-left">
+    <ModalPortal>
+      <div className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-xs overflow-y-auto">
+        <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 flex flex-col my-auto mx-auto max-h-[88dvh] overflow-hidden text-left animate-fade-in">
         
         {/* Modal Header */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/80 shrink-0">
@@ -500,6 +502,7 @@ export default function ExcelStudentImportModal({
         </div>
 
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

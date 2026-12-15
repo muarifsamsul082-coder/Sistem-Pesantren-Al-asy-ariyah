@@ -9,6 +9,7 @@ import { PCSBRegistration, PortalSettings, PcsbFeeItem, getResolvedPcsbFeeItems 
 import { downloadPrintableHTML, PrintGuideAlert } from './PrintHelper';
 import { isPpdbCurrentlyActive } from '../lib/dateUtils';
 import { getDeletedIdsSet } from '../lib/supabase';
+import ModalPortal from './ModalPortal';
 
 interface PCSBFormProps {
   onSubmit: (registration: Omit<PCSBRegistration, 'id' | 'registrationDate' | 'status'>) => void;
@@ -752,8 +753,9 @@ export default function PCSBForm({
 
         {/* Printable Slip Modal */}
         {viewingSlip && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-4 sm:p-8 border border-emerald-100 flex flex-col justify-between print:shadow-none print:border-none print:p-0 my-auto mx-auto max-h-[92vh] sm:max-h-[90vh] overflow-y-auto text-left">
+          <ModalPortal>
+            <div className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
+              <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-4 sm:p-8 border border-emerald-100 flex flex-col justify-between print:shadow-none print:border-none print:p-0 my-auto mx-auto max-h-[88dvh] overflow-y-auto text-left">
               <PrintGuideAlert />
 
               <div id="ppdb-slip-receipt-printable-area" className="space-y-4">
@@ -880,7 +882,8 @@ export default function PCSBForm({
                 </button>
               </div>
             </div>
-          </div>
+            </div>
+          </ModalPortal>
         )}
       </div>
     );
@@ -1751,8 +1754,9 @@ export default function PCSBForm({
 
       {/* PANDUAN PENDAFTARAN MODAL (Triggered via Hamburger Menu) */}
       {isGuideOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl max-w-2xl w-full p-4 sm:p-8 border border-emerald-100 space-y-5 max-h-[90vh] overflow-y-auto text-left my-auto mx-auto">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-xs overflow-y-auto">
+            <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl max-w-2xl w-full p-4 sm:p-8 border border-emerald-100 space-y-5 max-h-[88dvh] overflow-y-auto text-left my-auto mx-auto animate-fade-in">
             
             {/* Modal Header */}
             <div className="flex items-start justify-between pb-4 border-b border-slate-150">
@@ -1964,13 +1968,15 @@ export default function PCSBForm({
             </div>
 
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
       {/* CEK STATUS PENDAFTARAN MODAL (Centered, Concise & Direct Cross-Device Access) */}
       {isCheckStatusOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl max-w-md w-full p-5 sm:p-6 border border-emerald-100 space-y-4 my-auto mx-auto max-h-[90vh] overflow-y-auto text-left">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-slate-950/75 backdrop-blur-xs overflow-y-auto">
+            <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl max-w-md w-full p-5 sm:p-6 border border-emerald-100 space-y-4 my-auto mx-auto max-h-[88dvh] overflow-y-auto text-left animate-fade-in">
             
             <div className="flex items-center justify-between pb-3 border-b border-slate-150">
               <div className="flex items-center gap-2">
@@ -2132,7 +2138,8 @@ export default function PCSBForm({
               </div>
             )}
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
     </div>

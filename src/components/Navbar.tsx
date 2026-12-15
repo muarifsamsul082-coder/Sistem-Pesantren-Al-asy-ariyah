@@ -1,8 +1,9 @@
 import React from 'react';
-import { BookOpen, LogIn, LogOut, Shield, User, Menu, X, Landmark, GraduationCap, Users, Sun, Moon, CreditCard, Sparkles, Home, Search, HelpCircle, ChevronDown, ChevronRight } from 'lucide-react';
+import { BookOpen, LogIn, LogOut, Shield, User, Menu, X, Landmark, GraduationCap, Users, Sun, Moon, CreditCard, Sparkles, Home, Search, HelpCircle, ChevronDown, ChevronRight, Building2, FileText, Wallet, Newspaper, UserPlus, MessageSquare, Settings, History, ClipboardList, Award, ShieldCheck } from 'lucide-react';
 import { UserSession, Student, PortalSettings, PCSBRegistration } from '../types';
 import { isPpdbCurrentlyActive } from '../lib/dateUtils';
 import { isSupabaseConfigured, pushSettingsToSupabase, pushStaffConfigToSupabase, pushAllStaffUsersToSupabase, getDeletedIdsSet } from '../lib/supabase';
+import ModalPortal from './ModalPortal';
 
 interface NavbarProps {
   currentView: string;
@@ -638,14 +639,14 @@ export default function Navbar({
   };
 
   return (
-    <nav className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white sticky top-0 z-45 shadow-md font-sans">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
+    <nav className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white sticky top-0 z-40 shadow-md font-sans">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16 gap-2">
           
           {/* LEFT: Logo area & Title */}
-          <div className="flex items-center gap-2.5 min-w-0 flex-1 relative animate-fade-in">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 overflow-hidden relative">
             <div 
-              className="cursor-pointer flex items-center gap-2.5 min-w-0 max-w-full" 
+              className="cursor-pointer flex items-center gap-2 sm:gap-2.5 min-w-0 w-full" 
               onClick={() => {
                 if (session) {
                   if (session.role === 'admin') setView('admin-dashboard');
@@ -670,11 +671,14 @@ export default function Navbar({
                 </div>
               )}
 
-              <div className="flex flex-col items-start justify-center min-w-0 leading-tight">
-                <span className="text-[13.5px] min-[360px]:text-[15px] sm:text-[17px] md:text-[19px] font-black text-white hover:text-amber-200 transition tracking-wide font-sans whitespace-nowrap">
-                  Pondok Pesantren Al-Asy'ariyah
+              <div className="flex flex-col items-start justify-center min-w-0 flex-1 leading-tight">
+                <span className="text-[9px] min-[360px]:text-[10px] sm:text-[11px] font-bold text-amber-300 uppercase tracking-wider font-sans truncate w-full block">
+                  Pondok Pesantren
                 </span>
-                <span className="text-[9px] min-[360px]:text-[10px] sm:text-[11px] font-medium text-emerald-200/80 tracking-wider font-sans whitespace-nowrap">
+                <span className="text-[13px] min-[360px]:text-[15px] sm:text-[17px] md:text-[19px] font-black text-white hover:text-amber-200 transition tracking-tight font-sans truncate w-full block">
+                  Al-Asy'ariyah
+                </span>
+                <span className="hidden sm:block text-[9px] sm:text-[10px] font-medium text-emerald-200/80 tracking-wider font-sans truncate w-full">
                   Mancengan Barat, Modung, Bangkalan
                 </span>
               </div>
@@ -682,7 +686,7 @@ export default function Navbar({
           </div>
 
           {/* RIGHT: User info and Hamburg menu button */}
-          <div className="flex items-center gap-2 sm:gap-4">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             
             {/* Profile Menu (Only when logged in) */}
             {session ? (
@@ -762,10 +766,10 @@ export default function Navbar({
             {!session && currentView !== 'ppdb' && (
               <button
                 onClick={onOpenLogin}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-400 text-emerald-950 rounded-lg text-xs font-extrabold hover:bg-amber-350 transition-all cursor-pointer shadow-sm border border-amber-350"
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-amber-400 text-emerald-950 rounded-lg text-xs font-extrabold hover:bg-amber-300 transition-all cursor-pointer shadow-sm border border-amber-300 shrink-0"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                Login
+                <span>Login</span>
               </button>
             )}
 
@@ -774,10 +778,10 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => setIsNavOpen(!isNavOpen)}
-                className={`p-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer border shadow-xs ${
+                className={`p-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer border shadow-xs shrink-0 ${
                   isNavOpen 
-                    ? 'bg-amber-400 text-emerald-950 border-amber-350 font-extrabold animate-pulse'
-                    : 'bg-emerald-950/40 hover:bg-emerald-950/70 text-amber-250 border-emerald-900/20'
+                    ? 'bg-amber-400 text-emerald-950 border-amber-300 font-extrabold'
+                    : 'bg-emerald-950/40 hover:bg-emerald-950/70 text-amber-200 border-emerald-900/20'
                 }`}
                 aria-label="Toggle Menu Navigasi"
               >
@@ -793,10 +797,10 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => setIsAccountOpen(!isAccountOpen)}
-                className={`p-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer border shadow-xs ${
+                className={`p-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer border shadow-xs shrink-0 ${
                   isAccountOpen 
-                    ? 'bg-amber-400 text-emerald-950 border-amber-350 font-extrabold animate-pulse'
-                    : 'bg-emerald-950/40 hover:bg-emerald-950/70 text-amber-250 border-emerald-900/20'
+                    ? 'bg-amber-400 text-emerald-950 border-amber-300 font-extrabold'
+                    : 'bg-emerald-950/40 hover:bg-emerald-950/70 text-amber-200 border-emerald-900/20'
                 }`}
                 aria-label="Toggle Menu Akun"
               >
@@ -1037,45 +1041,52 @@ export default function Navbar({
               {session.role === 'admin' && (() => {
                 const q = navSearchQuery.toLowerCase().trim();
                 const matches = (label: string) => !q || label.toLowerCase().includes(q);
+                const showSantriGroup = matches('Data Santri Kesantrian') || matches('Perizinan Santri Keluar Masuk Pulang') || matches('Kamar Asrama') || matches('Pendaftaran Santri Baru PPDB PCSB') || matches('Pendaftaran Offline Santri Input Mandiri');
+                const showAkademikGroup = matches('Kelas & Sekolah Formal') || matches('Database Alumni Kelulusan') || matches('Berita & Pengumuman Agenda');
+                const showKeuanganGroup = matches('Tagihan & Keuangan SPP Iuran Bulanan') || matches('Laporan Keuangan & Kas') || matches('Rekening Pesantren Pembayaran');
+                const showMasterGroup = matches('Daftar Pengurus & Tanda Tangan') || matches('Persetujuan Akun Pengurus Hak Akses') || matches('Broadcast WhatsApp Pesan') || matches('Rekapan Laporan Terpadu Cetak A4') || matches('Log Surat Keluar') || matches('Log Sistem Audit Pengurus') || matches('Pengaturan Portal Brosur Supabase Foto');
 
                 return (
-                  <div className="space-y-3">
+                  <div className="space-y-3 pb-4">
                     {/* Beranda Overview */}
                     {matches('Beranda Overview Dashboard') && (
                       <a
                         href="#admin/overview"
                         onClick={(e) => { e.preventDefault(); handleAdminTabClick('overview'); }}
-                        className={`w-full text-left px-3.5 py-2.5 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                        className={`w-full text-left px-3 py-2.5 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                           adminTab === 'overview' && currentView === 'admin-dashboard' 
                             ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                            : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                            : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
-                          <Home className="w-4 h-4 text-emerald-300/70" />
+                        <span className="flex items-center gap-2.5">
+                          <Home className="w-4 h-4 text-emerald-300 shrink-0" />
                           <span>Beranda</span>
                         </span>
                       </a>
                     )}
 
                     {/* CATEGORY: SANTRI */}
-                    {(matches('santri') || matches('kamar') || matches('ppdb') || matches('offline')) && (
+                    {showSantriGroup && (
                       <div className="space-y-0.5">
-                        <div className="px-3 pt-2 pb-1 text-[10px] uppercase font-black tracking-wider text-amber-400/90 flex items-center justify-between">
-                          <span>SANTRI</span>
+                        <div className="px-3 pt-2 pb-1 text-[10px] uppercase font-black tracking-wider text-amber-400/90">
+                          SANTRI
                         </div>
 
                         {matches('Data Santri Kesantrian') && (
                           <a
                             href="#admin/santri"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('students'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'students' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Kesantrian / Data Santri</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Users className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Data Santri</span>
+                            </span>
                           </a>
                         )}
 
@@ -1083,13 +1094,16 @@ export default function Navbar({
                           <a
                             href="#admin/perizinan"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('perizinan'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'perizinan' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Perizinan Santri</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <ClipboardList className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Perizinan Santri</span>
+                            </span>
                           </a>
                         )}
 
@@ -1097,13 +1111,16 @@ export default function Navbar({
                           <a
                             href="#admin/kamar"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('kamar'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'kamar' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Kamar Asrama</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Building2 className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Kamar Asrama</span>
+                            </span>
                           </a>
                         )}
 
@@ -1111,15 +1128,18 @@ export default function Navbar({
                           <a
                             href="#admin/ppdb"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('ppdb'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'ppdb' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Pendaftaran Baru (PCSB)</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <GraduationCap className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Pendaftaran Baru (PCSB)</span>
+                            </span>
                             {pendingPcsbCount > 0 && (
-                              <span className="bg-amber-400 text-slate-950 font-bold text-[9px] px-1.5 py-0.5 rounded-full">
+                              <span className="bg-amber-400 text-slate-950 font-bold text-[9px] px-1.5 py-0.5 rounded-full shrink-0">
                                 {pendingPcsbCount}
                               </span>
                             )}
@@ -1130,36 +1150,42 @@ export default function Navbar({
                           <a
                             href="#admin/input-mandiri"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('input_mandiri'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'input_mandiri' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Pendaftaran Offline Santri</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <UserPlus className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Tambah Santri (Offline)</span>
+                            </span>
                           </a>
                         )}
                       </div>
                     )}
 
                     {/* CATEGORY: AKADEMIK */}
-                    {(matches('akademik') || matches('kelas') || matches('sekolah') || matches('alumni') || matches('berita')) && (
+                    {showAkademikGroup && (
                       <div className="space-y-0.5">
-                        <div className="px-3 pt-2 pb-1 text-[10px] uppercase font-black tracking-wider text-amber-400/90 flex items-center justify-between">
-                          <span>AKADEMIK</span>
+                        <div className="px-3 pt-2 pb-1 text-[10px] uppercase font-black tracking-wider text-amber-400/90">
+                          AKADEMIK
                         </div>
 
                         {matches('Kelas & Sekolah Formal') && (
                           <a
                             href="#admin/kelas"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('kelas_sekolah'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'kelas_sekolah' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Kelas & Sekolah Formal</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <BookOpen className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Kelas & Sekolah Formal</span>
+                            </span>
                           </a>
                         )}
 
@@ -1167,13 +1193,16 @@ export default function Navbar({
                           <a
                             href="#admin/alumni"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('alumni'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'alumni' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Database Alumni</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Award className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Database Alumni</span>
+                            </span>
                           </a>
                         )}
 
@@ -1181,36 +1210,42 @@ export default function Navbar({
                           <a
                             href="#admin/berita"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('news_ann'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'news_ann' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Berita & Pengumuman</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Newspaper className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Berita & Pengumuman</span>
+                            </span>
                           </a>
                         )}
                       </div>
                     )}
 
                     {/* CATEGORY: KEUANGAN */}
-                    {(matches('keuangan') || matches('tagihan') || matches('spp') || matches('rekening') || matches('kas')) && (
+                    {showKeuanganGroup && (
                       <div className="space-y-0.5">
-                        <div className="px-3 pt-2 pb-1 text-[10px] uppercase font-black tracking-wider text-amber-400/90 flex items-center justify-between">
-                          <span>KEUANGAN</span>
+                        <div className="px-3 pt-2 pb-1 text-[10px] uppercase font-black tracking-wider text-amber-400/90">
+                          KEUANGAN
                         </div>
 
                         {matches('Tagihan & Keuangan SPP Iuran Bulanan') && (
                           <a
                             href="#admin/tagihan"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('bills'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'bills' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Iuran Bulanan / Tagihan SPP</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Wallet className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Tagihan & Iuran SPP</span>
+                            </span>
                           </a>
                         )}
 
@@ -1218,13 +1253,16 @@ export default function Navbar({
                           <a
                             href="#admin/keuangan"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('laporan_keuangan'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'laporan_keuangan' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Laporan Keuangan & Kas</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <FileText className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Laporan Keuangan & Kas</span>
+                            </span>
                           </a>
                         )}
 
@@ -1232,36 +1270,42 @@ export default function Navbar({
                           <a
                             href="#admin/rekening"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('rekening'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'rekening' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Rekening Pesantren</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <CreditCard className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Rekening Pesantren</span>
+                            </span>
                           </a>
                         )}
                       </div>
                     )}
 
                     {/* CATEGORY: DATA MASTER & SISTEM */}
-                    {(matches('master') || matches('pengurus') || matches('whatsapp') || matches('laporan') || matches('log') || matches('settings') || matches('portal')) && (
+                    {showMasterGroup && (
                       <div className="space-y-0.5">
-                        <div className="px-3 pt-2 pb-1 text-[10px] uppercase font-black tracking-wider text-amber-400/90 flex items-center justify-between">
-                          <span>DATA MASTER & SISTEM</span>
+                        <div className="px-3 pt-2 pb-1 text-[10px] uppercase font-black tracking-wider text-amber-400/90">
+                          DATA MASTER & SISTEM
                         </div>
 
                         {matches('Daftar Pengurus & Tanda Tangan') && (
                           <a
                             href="#admin/pengurus"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('pengurus'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'pengurus' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Nama Pengurus & Tanda Tangan</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <User className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Pengurus & Tanda Tangan</span>
+                            </span>
                           </a>
                         )}
 
@@ -1269,15 +1313,18 @@ export default function Navbar({
                           <a
                             href="#admin/akun-pengurus"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('akun_pengurus'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'akun_pengurus' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Persetujuan Akun Pengurus</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Akun Pengurus</span>
+                            </span>
                             {pendingStaffCount > 0 && (
-                              <span className="bg-amber-400 text-slate-950 font-bold text-[9px] px-1.5 py-0.5 rounded-full">
+                              <span className="bg-amber-400 text-slate-950 font-bold text-[9px] px-1.5 py-0.5 rounded-full shrink-0">
                                 {pendingStaffCount}
                               </span>
                             )}
@@ -1288,13 +1335,16 @@ export default function Navbar({
                           <a
                             href="#admin/whatsapp"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('whatsapp'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'whatsapp' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Broadcast WhatsApp</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <MessageSquare className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Broadcast WhatsApp</span>
+                            </span>
                           </a>
                         )}
 
@@ -1302,13 +1352,16 @@ export default function Navbar({
                           <a
                             href="#admin/reports"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('reports'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'reports' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Rekapan Laporan Terpadu</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <FileText className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Rekapan Laporan</span>
+                            </span>
                           </a>
                         )}
 
@@ -1316,13 +1369,16 @@ export default function Navbar({
                           <a
                             href="#admin/surat-keluar"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('outbox_log'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'outbox_log' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Log Surat Keluar</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <FileText className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Log Surat Keluar</span>
+                            </span>
                           </a>
                         )}
 
@@ -1330,27 +1386,33 @@ export default function Navbar({
                           <a
                             href="#admin/audit-log"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('staff_activity_log'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'staff_activity_log' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Log Sistem & Audit</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <History className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Log Sistem & Audit</span>
+                            </span>
                           </a>
                         )}
 
-                        {matches('Pengaturan Portal Brosur Supabase') && (
+                        {matches('Pengaturan Portal Brosur Supabase Foto') && (
                           <a
                             href="#admin/settings"
                             onClick={(e) => { e.preventDefault(); handleAdminTabClick('settings'); }}
-                            className={`w-full text-left px-3.5 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
                               adminTab === 'settings' && currentView === 'admin-dashboard' 
                                 ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
-                                : 'text-emerald-100/75 hover:bg-[#0c3325] hover:text-white'
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
                             }`}
                           >
-                            <span>Pengaturan Portal & Brosur</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Settings className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
+                              <span className="truncate">Pengaturan Portal & Foto</span>
+                            </span>
                           </a>
                         )}
                       </div>
@@ -1447,185 +1509,188 @@ export default function Navbar({
 
       {/* Profile Modal */}
       {isProfileModalOpen && session && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-emerald-100 flex flex-col text-slate-800 animate-fade-in my-auto mx-auto max-h-[90vh]">
-            {/* Header */}
-            <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-5 flex justify-between items-center">
-              <div className="flex items-center gap-2.5">
-                <img
-                  src={getAvatarUrl()}
-                  alt="Profil"
-                  className="h-10 w-10 rounded-full object-cover border-2 border-white/20 animate-fade-in"
-                  referrerPolicy="no-referrer"
-                />
-                <div>
-                  <h4 className="font-bold text-sm">Profil Akun Saya</h4>
-                  <p className="text-[10px] text-emerald-150">Ganti foto profil dan password Anda</p>
-                </div>
-              </div>
-              <button 
-                type="button" 
-                onClick={() => setIsProfileModalOpen(false)} 
-                className="text-white/80 hover:text-white hover:bg-emerald-700/50 p-1.5 rounded-full transition cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Content */}
-            <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
-              
-              {/* SECTION: Avatar Upload */}
-              <div className="flex flex-col items-center space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                <div className="relative group">
+        <ModalPortal>
+          <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen overflow-y-auto">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-emerald-100 flex flex-col text-slate-800 my-auto mx-auto max-h-[88dvh]">
+              {/* Header */}
+              <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-5 flex justify-between items-center shrink-0">
+                <div className="flex items-center gap-2.5">
                   <img
                     src={getAvatarUrl()}
-                    alt="Foto Profil"
-                    className="h-24 w-24 rounded-full object-cover border-4 border-emerald-600 shadow-md animate-fade-in"
+                    alt="Profil"
+                    className="h-10 w-10 rounded-full object-cover border-2 border-white/20"
                     referrerPolicy="no-referrer"
                   />
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    id="avatar-upload-file"
-                    onChange={handleAvatarUpload}
-                    className="hidden"
-                  />
-                  <label
-                    htmlFor="avatar-upload-file"
-                    className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-black cursor-pointer shadow-sm transition flex items-center gap-1"
-                  >
-                    Ganti Foto Profil
-                  </label>
-                  {customAvatar && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomAvatar('');
-                        localStorage.removeItem(`pesantren_avatar_${session?.email || session?.role || 'default'}`);
-                      }}
-                      className="px-2.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-[11px] font-bold transition"
-                    >
-                      Reset
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* SECTION: Profile Info & Name Customization */}
-              <div className="space-y-3.5">
-                {session?.role === 'admin' || ['keamanan', 'ketertiban', 'kesehatan'].includes(session?.role || '') ? (
-                  <form onSubmit={handleSaveProfileName} className="space-y-2">
-                    <label className="block text-[10px] uppercase font-bold text-emerald-900 mb-1">Nama Profil Pengurus / Admin</label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        required
-                        value={customNameInput}
-                        onChange={(e) => setCustomNameInput(e.target.value)}
-                        placeholder="Ketik nama kustom Anda..."
-                        className="w-full px-3 py-2 border border-emerald-200 rounded-xl bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700"
-                      />
-                      <button
-                        type="submit"
-                        className="px-3 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shrink-0 shadow-sm transition active:scale-95 cursor-pointer"
-                      >
-                        Simpan Nama
-                      </button>
-                    </div>
-                  </form>
-                ) : (
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-gray-400 mb-1">Nama Lengkap</label>
-                    <div className="w-full px-3 py-2 border border-slate-150 rounded-xl bg-slate-50 text-xs font-bold text-slate-500">
-                      {userName}
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-gray-400 mb-1">Email / No. HP (Akun Active)</label>
-                  <div className="w-full px-3 py-2 border border-slate-150 rounded-xl bg-slate-50 text-xs font-bold text-slate-500">
-                    {userEmail}
+                    <h4 className="font-bold text-sm">Profil Akun Saya</h4>
+                    <p className="text-[10px] text-emerald-100">Ganti foto profil dan password Anda</p>
                   </div>
                 </div>
+                <button 
+                  type="button" 
+                  onClick={() => setIsProfileModalOpen(false)} 
+                  className="text-white/80 hover:text-white hover:bg-emerald-700/50 p-1.5 rounded-full transition cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
 
-              {/* SECTION: Password Change Form (Always Directly Displayed!) */}
-              <form onSubmit={handlePasswordChange} className="space-y-3.5 pt-4 border-t border-slate-100">
-                <h5 className="text-[11px] uppercase font-bold text-emerald-900 tracking-wider">
-                  GANTI PASSWORD AKUN
-                </h5>
-
-                {profileError && (
-                  <div className="text-[11px] text-rose-600 bg-rose-50 p-2.5 rounded-lg border border-rose-100 font-bold">️ {profileError}
+              {/* Content */}
+              <div className="p-5 sm:p-6 space-y-5 flex-1 overflow-y-auto">
+                
+                {/* SECTION: Avatar Upload */}
+                <div className="flex flex-col items-center space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                  <div className="relative group">
+                    <img
+                      src={getAvatarUrl()}
+                      alt="Foto Profil"
+                      className="h-24 w-24 rounded-full object-cover border-4 border-emerald-600 shadow-md"
+                      referrerPolicy="no-referrer"
+                    />
                   </div>
-                )}
-
-                {profileSuccess && (
-                  <div className="text-[11px] text-emerald-600 bg-emerald-50 p-2.5 rounded-lg border border-emerald-100 font-bold">
-                    {profileSuccess}
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      id="avatar-upload-file"
+                      onChange={handleAvatarUpload}
+                      className="hidden"
+                    />
+                    <label
+                      htmlFor="avatar-upload-file"
+                      className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-black cursor-pointer shadow-sm transition flex items-center gap-1"
+                    >
+                      Ganti Foto Profil
+                    </label>
+                    {customAvatar && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomAvatar('');
+                          localStorage.removeItem(`pesantren_avatar_${session?.email || session?.role || 'default'}`);
+                        }}
+                        className="px-2.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-[11px] font-bold transition"
+                      >
+                        Reset
+                      </button>
+                    )}
                   </div>
-                )}
-
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">Password Sebelumnya <span className="text-red-500">*</span></label>
-                  <input
-                    type="password"
-                    required
-                    placeholder="Ketik password saat ini..."
-                    value={currentPasswordInput}
-                    onChange={(e) => setCurrentPasswordInput(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
-                  />
                 </div>
 
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">Password Baru <span className="text-red-500">*</span></label>
-                  <input
-                    type="password"
-                    required
-                    placeholder="Ketik password baru..."
-                    value={newPasswordInput}
-                    onChange={(e) => setNewPasswordInput(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
-                  />
+                {/* SECTION: Profile Info & Name Customization */}
+                <div className="space-y-3.5">
+                  {session?.role === 'admin' || ['keamanan', 'ketertiban', 'kesehatan'].includes(session?.role || '') ? (
+                    <form onSubmit={handleSaveProfileName} className="space-y-2">
+                      <label className="block text-[10px] uppercase font-bold text-emerald-900 mb-1">Nama Profil Pengurus / Admin</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={customNameInput}
+                          onChange={(e) => setCustomNameInput(e.target.value)}
+                          placeholder="Ketik nama kustom Anda..."
+                          className="w-full px-3 py-2 border border-emerald-200 rounded-xl bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shrink-0 shadow-sm transition active:scale-95 cursor-pointer"
+                        >
+                          Simpan Nama
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-gray-400 mb-1">Nama Lengkap</label>
+                      <div className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 text-xs font-bold text-slate-500">
+                        {userName}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-gray-400 mb-1">Email / No. HP (Akun Active)</label>
+                    <div className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 text-xs font-bold text-slate-500">
+                      {userEmail}
+                    </div>
+                  </div>
                 </div>
 
-                <button
-                  type="submit"
-                  className="w-full py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl font-bold text-xs shadow-sm transition active:scale-[0.98] cursor-pointer"
-                >
-                  Simpan Password Baru
-                </button>
-              </form>
+                {/* SECTION: Password Change Form (Always Directly Displayed!) */}
+                <form onSubmit={handlePasswordChange} className="space-y-3.5 pt-4 border-t border-slate-100">
+                  <h5 className="text-[11px] uppercase font-bold text-emerald-900 tracking-wider">
+                    GANTI PASSWORD AKUN
+                  </h5>
 
-              {/* Logout & Close buttons */}
-              <div className="border-t border-slate-100 pt-4 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsProfileModalOpen(false)}
-                  className="flex-1 py-2 px-3 border border-slate-200 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-500 transition cursor-pointer text-center"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsProfileModalOpen(false);
-                    onLogout();
-                  }}
-                  className="flex-1 py-2 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Keluar Sesi</span>
-                </button>
+                  {profileError && (
+                    <div className="text-[11px] text-rose-600 bg-rose-50 p-2.5 rounded-lg border border-rose-100 font-bold">
+                      {profileError}
+                    </div>
+                  )}
+
+                  {profileSuccess && (
+                    <div className="text-[11px] text-emerald-600 bg-emerald-50 p-2.5 rounded-lg border border-emerald-100 font-bold">
+                      {profileSuccess}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">Password Sebelumnya <span className="text-red-500">*</span></label>
+                    <input
+                      type="password"
+                      required
+                      placeholder="Ketik password saat ini..."
+                      value={currentPasswordInput}
+                      onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-gray-500 mb-1">Password Baru <span className="text-red-500">*</span></label>
+                    <input
+                      type="password"
+                      required
+                      placeholder="Ketik password baru..."
+                      value={newPasswordInput}
+                      onChange={(e) => setNewPasswordInput(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl font-bold text-xs shadow-sm transition active:scale-[0.98] cursor-pointer"
+                  >
+                    Simpan Password Baru
+                  </button>
+                </form>
+
+                {/* Logout & Close buttons */}
+                <div className="border-t border-slate-100 pt-4 flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsProfileModalOpen(false)}
+                    className="flex-1 py-2 px-3 border border-slate-200 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-500 transition cursor-pointer text-center"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProfileModalOpen(false);
+                      onLogout();
+                    }}
+                    className="flex-1 py-2 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Keluar Sesi</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </nav>
   );

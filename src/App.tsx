@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: PortalSettings = {
   schoolName: "Pondok Pesantren Al-Asy'ariyah",
   namaYayasan: "Yayasan Al-Asy'ariyah",
   logoUrl: "/pesantren_logo.jpg",
+  heroImageUrl: "/pesantren_hero.jpg",
   tagline: "Mencetak Generasi Qur'ani, Berakhlakul Karimah, Unggul, dan Mandiri",
   aboutUs: "Pondok Pesantren Al-Asy'ariyah didirikan dengan visi melahirkan generasi Islam yang kokoh dalam iman, luas dan mendalam dalam bekal ilmu keislaman klasik serta modern, serta mandiri dalam pengabdian kepada bangsa dan negara.",
   vision: "Terwujudnya pusat pendidikan Islam rujukan yang unggul dalam mencetak ulama handal, cendekiawan saleh, dan pemimpin yang amanah berlandaskan nilai-nilai Ahlussunnah wal Jama'ah.",
@@ -903,7 +904,7 @@ export default function App() {
         const currentLocal = getLocal<PortalSettings>('pesantren_settings', DEFAULT_SETTINGS);
         const lastModStr = localStorage.getItem('pesantren_settings_last_modified');
         const lastModTime = lastModStr ? parseInt(lastModStr, 10) : 0;
-        const isLocallyModifiedRecently = (Date.now() - lastModTime < 4000) || isLocalDataRecentlyChanged('settings', 4000);
+        const isLocallyModifiedRecently = (Date.now() - lastModTime < 12000) || isLocalDataRecentlyChanged('settings', 12000);
 
         if (isLocallyModifiedRecently) {
           // If locally changed recently, push local settings to server rather than overwriting
@@ -912,8 +913,7 @@ export default function App() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(currentLocal)
           }).catch(e => console.warn('Push recent local settings to server error:', e));
-          return;
-        }
+        } else {
 
         const res = await fetch('/api/settings');
         if (res.ok) {
@@ -942,6 +942,7 @@ export default function App() {
               localStorage.setItem('pesantren_available_madrasah_classes', JSON.stringify(adjusted.availableMadrasahClasses));
             }
           }
+        }
         }
       } catch (e) {
         // network or server error handled gracefully
@@ -1272,7 +1273,9 @@ export default function App() {
         }
 
         const currentLocalSettings = getLocal<PortalSettings>('pesantren_settings', DEFAULT_SETTINGS);
-        if (!isLocalDataRecentlyChanged('settings', 4000)) {
+        const lastModCloudStr = localStorage.getItem('pesantren_settings_last_modified');
+        const lastModCloudTime = lastModCloudStr ? parseInt(lastModCloudStr, 10) : 0;
+        if (!isLocalDataRecentlyChanged('settings', 12000) && (Date.now() - lastModCloudTime >= 12000)) {
           const remoteSettings = await syncSettingsWithSupabase(currentLocalSettings);
           if (remoteSettings) {
             const mergedSettings: PortalSettings = {
@@ -1521,7 +1524,17 @@ export default function App() {
   const saveSettings = (newSettings: PortalSettings) => {
     const adjusted = autoAdjustPpdbSettings(newSettings);
     setSettings(adjusted);
-    localStorage.setItem('pesantren_settings', JSON.stringify(adjusted));
+    try {
+      localStorage.setItem('pesantren_settings', JSON.stringify(adjusted));
+      localStorage.setItem('pesantren_settings_last_modified', Date.now().toString());
+    } catch (e) {
+      console.warn('localStorage settings quota warning:', e);
+    }
+    fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(adjusted)
+    }).catch(e => console.warn('Push settings error:', e));
     pushSettingsToSupabase(adjusted).catch(e => console.error("Push settings error:", e));
   };
 
@@ -1869,6 +1882,8 @@ export default function App() {
                 onJoinPCSB={() => setView('ppdb')} 
                 schoolName={settings?.schoolName || DEFAULT_SETTINGS.schoolName}
                 tagline={settings?.tagline || DEFAULT_SETTINGS.tagline}
+                heroImageUrl={settings?.heroImageUrl || DEFAULT_SETTINGS.heroImageUrl}
+                profileVideoUrl={settings?.profileVideoUrl}
                 ppdbOpen={settings?.ppdbOpen ?? DEFAULT_SETTINGS.ppdbOpen}
                 ppdbStartDate={settings?.ppdbStartDate || ''}
                 ppdbEndDate={settings?.ppdbEndDate || ''}

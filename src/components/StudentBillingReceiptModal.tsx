@@ -2,6 +2,7 @@ import React from 'react';
 import { X, Printer, Download, Share2, CheckCircle2, AlertCircle, FileText, User, School, Calendar, DollarSign } from 'lucide-react';
 import { Student, Bill, PortalSettings } from '../types';
 import { downloadPrintableA4ReceiptHTML, PrintGuideAlert } from './PrintHelper';
+import ModalPortal from './ModalPortal';
 
 interface StudentBillingReceiptModalProps {
   isOpen: boolean;
@@ -40,19 +41,21 @@ export const StudentBillingReceiptModal: React.FC<StudentBillingReceiptModalProp
 
   if (!activeStudent) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/80 backdrop-blur-sm overflow-y-auto">
-        <div className="bg-white rounded-2xl p-6 max-w-md w-full text-center space-y-4 my-auto mx-auto max-h-[90vh] overflow-y-auto">
-          <AlertCircle className="h-10 w-10 text-amber-500 mx-auto" />
-          <h3 className="font-bold text-gray-900 text-base">Data Santri Tidak Ditemukan</h3>
-          <p className="text-xs text-gray-500">Tidak ada santri yang dipilih untuk mencetak rekapitulasi tagihan.</p>
-          <button
-            onClick={onClose}
-            className="w-full py-2 bg-emerald-800 text-white font-bold rounded-xl text-xs hover:bg-emerald-700 transition"
-          >
-            Tutup
-          </button>
+      <ModalPortal>
+        <div className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen bg-emerald-950/80 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl p-6 max-w-md w-full text-center space-y-4 my-auto mx-auto max-h-[88dvh] overflow-y-auto">
+            <AlertCircle className="h-10 w-10 text-amber-500 mx-auto" />
+            <h3 className="font-bold text-gray-900 text-base">Data Santri Tidak Ditemukan</h3>
+            <p className="text-xs text-gray-500">Tidak ada santri yang dipilih untuk mencetak rekapitulasi tagihan.</p>
+            <button
+              onClick={onClose}
+              className="w-full py-2 bg-emerald-800 text-white font-bold rounded-xl text-xs hover:bg-emerald-700 transition"
+            >
+              Tutup
+            </button>
+          </div>
         </div>
-      </div>
+      </ModalPortal>
     );
   }
 
@@ -187,8 +190,9 @@ export const StudentBillingReceiptModal: React.FC<StudentBillingReceiptModalProp
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-emerald-950/85 backdrop-blur-sm overflow-y-auto print:p-0 print:bg-white">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[96vh] flex flex-col overflow-hidden border border-emerald-100 my-auto mx-auto print:shadow-none print:border-none print:max-h-none print:w-full">
+    <ModalPortal>
+      <div className="fixed inset-0 z-[9990] flex items-center justify-center p-2 sm:p-4 h-[100dvh] w-screen bg-emerald-950/85 backdrop-blur-sm overflow-y-auto print:p-0 print:bg-white">
+        <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92dvh] flex flex-col overflow-hidden border border-emerald-100 my-auto mx-auto print:shadow-none print:border-none print:max-h-none print:w-full">
         
         {/* Top Action Bar (hidden in print) */}
         <div className="p-4 bg-gradient-to-r from-emerald-900 to-teal-950 text-white flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden">
@@ -724,6 +728,7 @@ export const StudentBillingReceiptModal: React.FC<StudentBillingReceiptModalProp
         </div>
 
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 };

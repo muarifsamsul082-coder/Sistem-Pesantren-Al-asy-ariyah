@@ -1,12 +1,15 @@
-import React from 'react';
-import { motion } from 'motion/react';
-import { Sparkles, Calendar, Award, Shield, ArrowRight, GraduationCap } from 'lucide-react';
+import React, { useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { ArrowRight, GraduationCap, Play, X, Landmark, CheckCircle, MapPin } from 'lucide-react';
 import { isPpdbCurrentlyActive } from '../lib/dateUtils';
+import ModalPortal from './ModalPortal';
 
 interface HeroProps {
   onJoinPCSB: () => void;
-  schoolName: string;
-  tagline: string;
+  schoolName?: string;
+  tagline?: string;
+  heroImageUrl?: string;
+  profileVideoUrl?: string;
   ppdbOpen?: boolean;
   ppdbStartDate?: string;
   ppdbEndDate?: string;
@@ -16,126 +19,264 @@ export default function Hero({
   onJoinPCSB, 
   schoolName = "Pondok Pesantren Al-Asy'ariyah", 
   tagline = "Mencetak Generasi Qur'ani, Berakhlakul Karimah, Unggul, dan Mandiri", 
+  heroImageUrl = "/pesantren_hero.jpg",
+  profileVideoUrl,
   ppdbOpen, 
   ppdbStartDate, 
   ppdbEndDate 
 }: HeroProps) {
   const ppdbStatus = isPpdbCurrentlyActive({ ppdbOpen, ppdbStartDate, ppdbEndDate });
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
+  const [heroImgSrc, setHeroImgSrc] = useState(heroImageUrl || '/pesantren_hero.jpg');
+
+  React.useEffect(() => {
+    setHeroImgSrc(heroImageUrl && heroImageUrl.trim() ? heroImageUrl : '/pesantren_hero.jpg');
+  }, [heroImageUrl]);
 
   const containerVariants = {
     hidden: { opacity: 0 },
     visible: {
       opacity: 1,
       transition: {
-        staggerChildren: 0.18,
-        delayChildren: 0.15
+        staggerChildren: 0.14,
+        delayChildren: 0.08
       }
     }
   };
 
   const itemVariants = {
-    hidden: { opacity: 0, y: 28 },
+    hidden: { opacity: 0, y: 18 },
     visible: { 
       opacity: 1, 
       y: 0,
-      transition: { duration: 0.9, ease: [0.22, 1, 0.36, 1] as const }
+      transition: { duration: 0.65, ease: [0.22, 1, 0.36, 1] as const }
     }
   };
 
-  return (
-    <div className="relative bg-gradient-to-br from-emerald-900 via-teal-950 to-emerald-950 text-white overflow-hidden py-16 px-4 sm:px-6 lg:px-8 shadow-inner">
-      {/* Decorative animated background orbs */}
-      <motion.div 
-        animate={{ 
-          scale: [1, 1.2, 1],
-          opacity: [0.15, 0.25, 0.15],
-          x: [0, 20, 0],
-          y: [0, -20, 0]
-        }}
-        transition={{ duration: 10, repeat: Infinity, ease: "easeInOut" }}
-        className="absolute top-0 right-0 w-96 h-96 bg-amber-400/20 rounded-full blur-3xl pointer-events-none" 
-      />
-      <motion.div 
-        animate={{ 
-          scale: [1.2, 1, 1.2],
-          opacity: [0.2, 0.1, 0.2],
-          x: [0, -25, 0],
-          y: [0, 25, 0]
-        }}
-        transition={{ duration: 12, repeat: Infinity, ease: "easeInOut" }}
-        className="absolute bottom-0 left-0 w-96 h-96 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" 
-      />
+  const resolvedVideoUrl = profileVideoUrl && profileVideoUrl.trim()
+    ? profileVideoUrl.trim()
+    : 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=0&rel=0';
 
-      <div className="max-w-4xl mx-auto relative z-10 text-center space-y-6">
-        
-        {/* Texts with animated entrance */}
-        <motion.div 
-          variants={containerVariants}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: false, amount: 0.2 }}
-          className="space-y-6"
-        >
-          {ppdbStatus.isActive && (
+  return (
+    <div className="relative bg-emerald-950 text-white overflow-hidden py-10 sm:py-14 lg:py-16 px-4 sm:px-6 lg:px-8 shadow-inner border-b border-emerald-800/40">
+      {/* Subtle architectural photo backdrop */}
+      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+        <img
+          src={heroImgSrc}
+          alt=""
+          onError={() => setHeroImgSrc('/pesantren_hero.jpg')}
+          className="w-full h-full object-cover opacity-20 scale-105 blur-[2px]"
+          referrerPolicy="no-referrer"
+        />
+        <div className="absolute inset-0 bg-gradient-to-br from-emerald-950/92 via-teal-950/88 to-emerald-950/95" />
+      </div>
+
+      <div className="max-w-7xl mx-auto relative z-10">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          {/* LEFT: Welcome Headline & 2 Primary Buttons */}
+          <motion.div 
+            variants={containerVariants}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: false, amount: 0.2 }}
+            className="lg:col-span-7 text-center lg:text-left space-y-5"
+          >
+            {ppdbStatus.isActive && (
+              <motion.div 
+                variants={itemVariants}
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-amber-400 text-emerald-950 rounded-xl text-xs sm:text-sm font-extrabold tracking-wide shadow-md uppercase cursor-default"
+              >
+                <GraduationCap className="h-4 w-4 shrink-0 text-emerald-950" />
+                <span>{ppdbStatus.unifiedNoticeText}</span>
+              </motion.div>
+            )}
+
+            <motion.h1 
+              variants={itemVariants}
+              className="text-2xl sm:text-4xl lg:text-[42px] font-black tracking-tight leading-tight"
+            >
+              Selamat Datang di Portal Resmi <br className="hidden sm:inline" />
+              <span className="text-amber-300 inline-block mt-1 font-black">
+                Pondok Pesantren <span className="whitespace-nowrap">Al-Asy'ariyah</span>
+              </span>
+            </motion.h1>
+
+            <motion.p 
+              variants={itemVariants}
+              className="text-emerald-100/95 text-xs sm:text-base leading-relaxed font-medium max-w-2xl mx-auto lg:mx-0"
+            >
+              {tagline}
+            </motion.p>
+
+            {/* TWO BUTTONS: Pendaftaran Santri Baru & Video Profil */}
             <motion.div 
               variants={itemVariants}
-              whileHover={{ scale: 1.02 }}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-amber-400 text-emerald-950 rounded-xl text-xs sm:text-sm font-extrabold tracking-wide shadow-md uppercase cursor-default"
+              className="flex flex-col sm:flex-row gap-3.5 justify-center lg:justify-start items-center pt-2"
             >
-              <GraduationCap className="h-4 w-4 shrink-0 text-emerald-950" />
-              <span>{ppdbStatus.unifiedNoticeText}</span>
-            </motion.div>
-          )}
+              {/* Tombol 1: Pendaftaran Santri Baru */}
+              {ppdbStatus.isActive ? (
+                <motion.button
+                  whileHover={{ scale: 1.03, boxShadow: "0 10px 25px -5px rgba(251, 191, 36, 0.4)" }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={onJoinPCSB}
+                  className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3.5 bg-amber-400 hover:bg-amber-300 text-emerald-950 rounded-xl font-extrabold text-xs sm:text-sm shadow-md transition-all cursor-pointer"
+                >
+                  <span>Pendaftaran Santri Baru (PCSB)</span>
+                  <ArrowRight className="h-4 w-4 shrink-0" />
+                </motion.button>
+              ) : (
+                <button
+                  disabled
+                  className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3.5 bg-slate-800/90 border border-slate-700 text-slate-400 rounded-xl font-bold text-xs sm:text-sm cursor-not-allowed opacity-90 select-none shadow-sm"
+                >
+                  <span>{ppdbStatus.badgeText}</span>
+                </button>
+              )}
 
-          <motion.h1 
-            variants={itemVariants}
-            className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight"
-          >
-            Selamat Datang di Portal Resmi <br />
-            <span className="text-amber-300 inline-block mt-1 font-black">
-              Pondok Pesantren <span className="whitespace-nowrap">Al-Asy'ariyah</span>
-            </span>
-          </motion.h1>
-
-          <motion.p 
-            variants={itemVariants}
-            className="text-emerald-100 text-sm sm:text-base leading-relaxed font-medium max-w-2xl mx-auto"
-          >
-            {tagline}
-          </motion.p>
-
-          <motion.div 
-            variants={itemVariants}
-            className="flex flex-col sm:flex-row gap-3 justify-center items-center pt-2"
-          >
-            {ppdbStatus.isActive ? (
+              {/* Tombol 2: Video Profil */}
               <motion.button
-                whileHover={{ scale: 1.04, boxShadow: "0 10px 25px -5px rgba(251, 191, 36, 0.4)" }}
-                whileTap={{ scale: 0.96 }}
-                onClick={onJoinPCSB}
-                className="flex items-center justify-center gap-2 px-6 py-3 bg-amber-400 hover:bg-amber-300 text-emerald-950 rounded-xl font-bold text-sm shadow-md transition-all cursor-pointer"
+                whileHover={{ scale: 1.03, backgroundColor: "rgba(6, 78, 59, 0.9)" }}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => setIsVideoModalOpen(true)}
+                className="w-full sm:w-auto flex items-center justify-center gap-2.5 px-6 py-3.5 bg-emerald-800/70 hover:bg-emerald-800/90 border border-emerald-500/50 text-white rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer shadow-md"
               >
-                <span>Pendaftaran Calon Santri Baru (PCSB)</span>
-                <ArrowRight className="h-4 w-4" />
+                <div className="h-5 w-5 rounded-full bg-amber-400 text-emerald-950 flex items-center justify-center shrink-0">
+                  <Play className="h-3 w-3 fill-current ml-0.5" />
+                </div>
+                <span>Video Profil</span>
               </motion.button>
-            ) : (
-              <button
-                disabled
-                className="flex items-center justify-center gap-2 px-6 py-3 bg-slate-800/90 border border-slate-700 text-slate-400 rounded-xl font-bold text-sm cursor-not-allowed opacity-90 select-none shadow-sm"
-              >
-                <span>🚫</span> {ppdbStatus.badgeText}
-              </button>
-            )}
-            <motion.div 
-              whileHover={{ scale: 1.02, backgroundColor: "rgba(6, 78, 59, 0.7)" }}
-              className="flex items-center justify-center gap-2 px-6 py-3 bg-emerald-800/40 border border-emerald-600/40 rounded-xl font-semibold text-sm cursor-default transition"
-            >
-              <GraduationCap className="h-4 w-4 text-amber-400" /> Kurikulum Salaf & Modern
             </motion.div>
           </motion.div>
-        </motion.div>
 
+          {/* RIGHT: Foto Pondok Pesantren (Dapat diatur di Pengaturan Portal Admin) */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            whileInView={{ opacity: 1, scale: 1, y: 0 }}
+            viewport={{ once: false, amount: 0.2 }}
+            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+            className="lg:col-span-5"
+          >
+            <div className="relative rounded-2xl overflow-hidden border-2 border-emerald-500/35 shadow-2xl bg-emerald-900/50 group">
+              <div className="aspect-[16/10] w-full overflow-hidden">
+                <img
+                  src={heroImgSrc}
+                  alt={schoolName}
+                  onError={() => setHeroImgSrc('/pesantren_hero.jpg')}
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-700"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-emerald-950/95 via-emerald-950/65 to-transparent p-3.5 sm:p-4 flex items-end justify-between gap-2">
+                <div className="text-left min-w-0">
+                  <p className="text-xs sm:text-sm font-extrabold text-white truncate">
+                    {schoolName}
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] text-emerald-200/90 flex items-center gap-1 truncate mt-0.5">
+                    <MapPin className="h-3 w-3 text-amber-400 shrink-0" />
+                    <span className="truncate">Mancengan Barat, Modung, Bangkalan</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        </div>
       </div>
+
+      {/* POPUP MODAL: VIDEO PROFIL PESANTREN (PORTAL CENTERED IN ACTIVE VIEWPORT) */}
+      <AnimatePresence>
+        {isVideoModalOpen && (
+          <ModalPortal>
+            <div className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-4 h-[100dvh] w-screen overflow-y-auto bg-black/80 backdrop-blur-sm">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.92, y: 15 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.92, y: 15 }}
+                transition={{ type: "spring", damping: 25, stiffness: 300 }}
+                className="m-auto w-full max-w-2xl bg-slate-900 border border-emerald-700/60 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88dvh] text-left"
+              >
+                {/* Header */}
+                <div className="bg-gradient-to-r from-emerald-900 to-teal-950 p-4 sm:p-5 flex items-center justify-between border-b border-emerald-800/60 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-8 w-8 rounded-lg bg-amber-400/20 text-amber-300 flex items-center justify-center shrink-0 border border-amber-400/30">
+                      <Play className="h-4 w-4 fill-current ml-0.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-extrabold text-sm sm:text-base text-white tracking-wide truncate">
+                        Video Profil Pondok Pesantren
+                      </h3>
+                      <p className="text-[11px] text-emerald-200 truncate">
+                        Pondok Pesantren <span className="font-bold">Al-Asy'ariyah</span> Mancengan Barat
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setIsVideoModalOpen(false)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+                    title="Tutup"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                {/* Video Player Frame */}
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+                  <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-black border border-emerald-900 shadow-inner flex items-center justify-center">
+                    <iframe
+                      className="w-full h-full"
+                      src={resolvedVideoUrl}
+                      title="Video Profil Pondok Pesantren Al-Asy'ariyah"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  </div>
+
+                  {/* Information Snippets */}
+                  <div className="space-y-3 bg-emerald-950/40 border border-emerald-800/40 rounded-xl p-4 text-xs text-emerald-100">
+                    <h4 className="font-bold text-amber-300 text-sm flex items-center gap-1.5">
+                      <Landmark className="h-4 w-4" /> Mengenal Pondok Pesantren Al-Asy'ariyah
+                    </h4>
+                    <p className="leading-relaxed text-slate-200">
+                      Pondok Pesantren Al-Asy'ariyah berlokasi di Mancengan Barat, Modung, Bangkalan. Memadukan tradisi keilmuan salaf berbasis kitab kuning dengan pendidikan formal madrasah terakreditasi, mencetak generasi santri yang berakhlak mulia, mandiri, dan berwawasan luas.
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-emerald-800/40 text-[11px]">
+                      <div className="flex items-center gap-1.5 text-slate-300">
+                        <CheckCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                        <span>Tahfidz Qur'an</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-300">
+                        <CheckCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                        <span>Kitab Salaf</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-300">
+                        <CheckCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                        <span>Madrasah Formal</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-300">
+                        <CheckCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                        <span>Kajian Fiqih</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Modal Footer */}
+                <div className="p-3.5 sm:p-4 bg-slate-950/80 border-t border-emerald-900/60 flex items-center justify-between shrink-0">
+                  <span className="text-[11px] text-slate-400 truncate">
+                    Sekretariat: Mancengan Barat, Modung, Bangkalan
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsVideoModalOpen(false)}
+                    className="px-4 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer shrink-0"
+                  >
+                    Tutup Video
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          </ModalPortal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

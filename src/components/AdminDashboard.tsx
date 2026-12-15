@@ -11,6 +11,7 @@ import { Student, Bill, News, Announcement, PCSBRegistration, PortalSettings, Fo
 import { getBillAmountBreakdown, generateQrisQrCodeWithLogo, generateDynamicQrisString } from '../lib/qris';
 import { downloadPrintableHTML, downloadPrintableTableHTML, PrintGuideAlert } from './PrintHelper';
 import ErrorBoundary from './ErrorBoundary';
+import ModalPortal from './ModalPortal';
 import {
   getSupabaseConfig,
   saveSupabaseCredentialsLocally,
@@ -1316,7 +1317,7 @@ export default function AdminDashboard({
   const [newStdPreviousSchool, setNewStdPreviousSchool] = React.useState('');
   const [newStdClassFormal, setNewStdClassFormal] = React.useState('');
   const [newStdClassMadrasah, setNewStdClassMadrasah] = React.useState('');
-  const [newStdKamar, setNewStdKamar] = React.useState('Al-Ghazali 1');
+  const [newStdKamar, setNewStdKamar] = React.useState('');
 
   // Ketua Kamar Selection State
   const [selectingKetuaRoom, setSelectingKetuaRoom] = React.useState<Room | null>(null);
@@ -1788,31 +1789,36 @@ export default function AdminDashboard({
       const finalSettings = autoAdjustPpdbSettings({ ...editSettings });
       setEditSettings(finalSettings);
       markLocalDataChanged('settings');
-      localStorage.setItem('pesantren_settings_last_modified', Date.now().toString());
+      try {
+        localStorage.setItem('pesantren_settings_last_modified', Date.now().toString());
+        localStorage.setItem('pesantren_settings', JSON.stringify(finalSettings));
+      } catch (storageErr) {
+        console.warn('Gagal menulis settings ke localStorage (kuota penuh):', storageErr);
+      }
 
-      // 1. Direct localStorage persistence FIRST to lock the source of truth
-      localStorage.setItem('pesantren_settings', JSON.stringify(finalSettings));
-
-      // 2. Update parent state
+      // Update parent state
       setSettings(finalSettings);
-      
-      // 3. Dispatch window event for other listeners
       window.dispatchEvent(new CustomEvent('pesantren_settings_updated', { detail: finalSettings }));
-      window.dispatchEvent(new Event('pesantren_db_sync'));
-      
-      // 4. Sync to Server (/api/settings) and Supabase Cloud Database unconditionally
-      fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(finalSettings)
-      }).catch(e => console.warn('Failed to push settings to /api/settings:', e));
+
+      // Sync to Server (/api/settings) BEFORE dispatching global db sync so polling doesn't revert changes
+      try {
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(finalSettings)
+        });
+      } catch (e) {
+        console.warn('Failed to push settings to /api/settings:', e);
+      }
 
       try {
         await pushSettingsToSupabase(finalSettings);
       } catch (supaErr) {
         console.warn('Gagal sinkronisasi setting:', supaErr);
       }
-      
+
+      window.dispatchEvent(new Event('pesantren_db_sync'));
+
       setIsSettingsDirty(false);
       setSaveStatus('saved');
       showAlert('success', 'Pengaturan Portal Online berhasil disimpan secara permanen!');
@@ -2292,7 +2298,7 @@ export default function AdminDashboard({
         <div class="border-b-4 border-double border-slate-900 pb-3 mb-6 flex items-center justify-between gap-4">
           ${logoHtml}
           <div class="text-center flex-1">
-            <h3 class="text-[12px] font-bold text-slate-650 uppercase tracking-widest leading-none">${settings.namaYayasan || "YAYASAN AL-ASY'ARIYAH"}</h3>
+            <h3 class="text-[12px] font-bold text-slate-600 uppercase tracking-widest leading-none">${settings.namaYayasan || "YAYASAN AL-ASY'ARIYAH"}</h3>
             <h2 class="text-lg font-black text-slate-950 uppercase tracking-wide leading-tight mt-1">${settings.schoolName || "PONDOK PESANTREN AL-ASY'ARIYAH"}</h2>
             <p class="text-[10px] text-slate-500 font-bold tracking-wider leading-none uppercase mt-0.5">${settings.tagline || "Mencetak Generasi Qur'ani, Berakhlakul Karimah, Unggul, dan Mandiri"}</p>
             <p class="text-[9px] text-slate-600 font-medium leading-relaxed mt-1.5 border-t border-slate-100 pt-1">
@@ -2334,10 +2340,10 @@ export default function AdminDashboard({
               <span class="col-span-8 font-mono font-semibold text-slate-800">: ${s.kk || 'Belum Dilengkapi'}</span>
 
               <span class="col-span-4 font-semibold text-slate-600">5. Jenis Kelamin</span>
-              <span class="col-span-8 font-bold text-slate-850">: ${s.gender || 'Laki-laki'}</span>
+              <span class="col-span-8 font-bold text-slate-800">: ${s.gender || 'Laki-laki'}</span>
 
               <span class="col-span-4 font-semibold text-slate-600">6. Tempat & Tanggal Lahir</span>
-              <span class="col-span-8 font-semibold text-slate-850">: ${s.birthPlace ? `${s.birthPlace}, ${formatIndonesianDate(s.birthDate)}` : 'Belum Dilengkapi'}</span>
+              <span class="col-span-8 font-semibold text-slate-800">: ${s.birthPlace ? `${s.birthPlace}, ${formatIndonesianDate(s.birthDate)}` : 'Belum Dilengkapi'}</span>
 
               <span class="col-span-4 font-semibold text-slate-600">7. Kamar Asrama</span>
               <span class="col-span-8 font-extrabold text-emerald-900">: ${s.kamar ? s.kamar : 'Belum Ditentukan'}</span>
@@ -3823,12 +3829,14 @@ export default function AdminDashboard({
 
     // Validation: Room Capacity check for manual registration
     const allRooms = rooms || [];
-    const roomObj = allRooms.find(r => r.name.toUpperCase() === newStdKamar.toUpperCase());
-    const limit = roomObj ? roomObj.capacity : 20;
-    const occupants = students.filter(s => s.status === 'Aktif' && s.kamar?.toUpperCase() === newStdKamar.toUpperCase()).length;
-    if (occupants >= limit) {
-      showAlert('danger', `PERINGATAN: Kapasitas Kamar ${newStdKamar.toUpperCase()} sudah penuh! (Terisi: ${occupants}/${limit} orang). Silakan pilih kamar lain.`);
-      return;
+    if (newStdKamar && newStdKamar !== 'Luar Pondok') {
+      const roomObj = allRooms.find(r => isSameRoom(r.name, newStdKamar));
+      const limit = roomObj ? roomObj.capacity : 20;
+      const occupants = students.filter(s => s.status === 'Aktif' && isSameRoom(s.kamar, newStdKamar)).length;
+      if (occupants >= limit) {
+        showAlert('danger', `PERINGATAN: Kapasitas Kamar ${newStdKamar.toUpperCase()} sudah penuh! (Terisi: ${occupants}/${limit} orang). Silakan pilih kamar lain.`);
+        return;
+      }
     }
 
     const finalClassFormal = newStdClassFormal || '-';
@@ -3837,14 +3845,14 @@ export default function AdminDashboard({
     const added: Student = {
       id: `std-${Date.now()}`,
       nis: generatedNis,
-      fullName: newStdName,
+      fullName: newStdName.trim(),
       gender: newStdGender,
       classFormal: finalClassFormal,
       classMadrasah: finalClassMadrasah,
       classPagi: finalClassMadrasah,
       classSore: finalClassFormal,
       class: `${finalClassFormal} • ${finalClassMadrasah}`,
-      kamar: newStdKamar,
+      kamar: newStdKamar || 'Luar Pondok',
       parentName: newStdParent,
       parentPhone: newStdPhone,
       email: emailStr,
@@ -3872,7 +3880,11 @@ export default function AdminDashboard({
 
     const updatedStudentsList = [added, ...students];
     setStudents(updatedStudentsList);
-    localStorage.setItem('pesantren_students', JSON.stringify(updatedStudentsList));
+    try {
+      localStorage.setItem('pesantren_students', JSON.stringify(updatedStudentsList));
+    } catch (storageErr) {
+      console.warn('Gagal menulis santri ke localStorage:', storageErr);
+    }
     markLocalDataChanged('students');
     fetch('/api/students', {
       method: 'POST',
@@ -3910,7 +3922,7 @@ export default function AdminDashboard({
     setNewStdGuardianName('');
     setNewStdBloodType('O');
     setNewStdHealthHistory('Sehat');
-    setNewStdKamar('Al-Ghazali 1');
+    setNewStdKamar((rooms || []).find(r => r && r.gender === 'Laki-laki')?.name || '');
     setNewStdClassFormal(availableFormalClasses[0] || '');
     setNewStdClassMadrasah(availableMadrasahClasses[0] || '');
   };
@@ -4950,9 +4962,44 @@ export default function AdminDashboard({
         </div>
       </div>
 
+      {/* Quick Admin Navigation Strip */}
+      {setActiveTab && (
+        <div className="mb-5 flex items-center gap-1.5 overflow-x-auto pb-1.5 no-scrollbar border-b border-slate-100">
+          {([
+            { id: 'overview', label: 'Beranda' },
+            { id: 'students', label: `Data Santri (${students.length})` },
+            { id: 'input_mandiri', label: 'Daftar Manual' },
+            { id: 'ppdb', label: `PCSB (${ppdbList.length})` },
+            { id: 'perizinan', label: 'Perizinan' },
+            { id: 'kamar', label: 'Kamar Asrama' },
+            { id: 'bills', label: 'Tagihan' },
+            { id: 'laporan_keuangan', label: 'Keuangan' },
+            { id: 'news_ann', label: 'Berita & Agenda' },
+            { id: 'settings', label: 'Portal & Foto' },
+            { id: 'pengurus', label: 'Pengurus & TTD' },
+          ] as const).map((item) => {
+            const isCurrent = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer border shrink-0 ${
+                  isCurrent
+                    ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-emerald-900'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Alert Notification */}
       {alert && (
-        <div className={`fixed top-20 right-6 z-50 p-4 rounded-xl shadow-lg border text-sm max-w-md flex items-center gap-2 animate-bounce ${
+        <div className={`fixed top-20 right-4 sm:right-6 z-[9995] p-4 rounded-xl shadow-lg border text-sm max-w-md flex items-center gap-2 ${
           alert.type === 'success' 
             ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
             : alert.type === 'info'
@@ -4972,7 +5019,7 @@ export default function AdminDashboard({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -3 }}
           transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full tab-fade-in"
+          className="w-full"
         >
           <ErrorBoundary fallbackTitle={`Menu "${activeTab}" Mengalami Kendala`}>
             {activeTab === 'overview' && (
@@ -5496,7 +5543,7 @@ export default function AdminDashboard({
                         </div>
                       </div>
                       {aiOutput[b.id] && (
-                        <div className="mt-3 p-3.5 bg-gradient-to-r from-violet-50/50 to-indigo-50/50 border border-violet-150 rounded-xl text-xs text-slate-800 leading-relaxed font-sans relative shadow-2xs w-full animate-fade-in">
+                        <div className="mt-3 p-3.5 bg-gradient-to-r from-violet-50/50 to-indigo-50/50 border border-violet-200 rounded-xl text-xs text-slate-800 leading-relaxed font-sans relative shadow-2xs w-full animate-fade-in">
                           <div className="flex items-center gap-1.5 font-bold text-violet-950 mb-1">
                             <Sparkles className="h-3.5 w-3.5 text-violet-700" />
                             <span>Rekomendasi Asisten AI Al-Asy'ariyah:</span>
@@ -5524,12 +5571,12 @@ export default function AdminDashboard({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-dashed border-slate-100 pb-3">
                 <div>
                   <h4 className="font-bold text-gray-900 text-sm flex items-center gap-1.5 animate-pulse">
-                    <Sparkles className="h-4 w-4 text-violet-750 shrink-0" />
+                    <Sparkles className="h-4 w-4 text-violet-700 shrink-0" />
                     <span>Panel Validasi Persetujuan & Asisten AI</span>
                   </h4>
                   <p className="text-[10px] text-gray-400 font-medium">Asisten cerdas Al-Asy'ariyah mengevaluasi berkas pendaftaran & keaslian transfer syahriyah.</p>
                 </div>
-                <div className="flex bg-slate-50 p-0.5 rounded-lg border border-slate-150 text-[11px] self-start sm:self-auto font-bold text-gray-600">
+                <div className="flex bg-slate-50 p-0.5 rounded-lg border border-slate-200 text-[11px] self-start sm:self-auto font-bold text-gray-600">
                   <button
                     type="button"
                     onClick={() => setAiPanelTab('ppdb')}
@@ -5578,7 +5625,7 @@ export default function AdminDashboard({
                         </div>
 
                         {aiOutput[reg.id] && (
-                          <div className="p-3.5 bg-white border border-violet-150 rounded-lg text-xs leading-relaxed font-sans relative shadow-3xs animate-fade-in text-left">
+                          <div className="p-3.5 bg-white border border-violet-200 rounded-lg text-xs leading-relaxed font-sans relative shadow-3xs animate-fade-in text-left">
                             <div className="flex items-center gap-1.5 font-bold text-violet-950 mb-1">
                               <Sparkles className="h-3.5 w-3.5 text-violet-700 animate-pulse" />
                               <span>Hasil Analisis & Rekomendasi Berkas:</span>
@@ -5662,7 +5709,7 @@ export default function AdminDashboard({
                                 senderAccountNumber: b.senderAccountNumber || '-'
                               });
                             }}
-                            className="px-3 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold rounded-lg border border-amber-250 transition flex items-center gap-1 cursor-pointer self-stretch sm:self-auto text-center justify-center text-[11px]"
+                            className="px-3 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold rounded-lg border border-amber-200 transition flex items-center gap-1 cursor-pointer self-stretch sm:self-auto text-center justify-center text-[11px]"
                             disabled={aiLoading[b.id]}
                           >
                             {aiLoading[b.id] ? (
@@ -5678,13 +5725,13 @@ export default function AdminDashboard({
                           <button
                             type="button"
                             onClick={() => setSelectedBillForLogs(b)}
-                            className="px-3 py-1 bg-violet-100 hover:bg-violet-200 text-violet-800 font-bold rounded-lg border border-violet-250 transition flex items-center gap-1 cursor-pointer self-stretch sm:self-auto text-center justify-center text-[11px]"
+                            className="px-3 py-1 bg-violet-100 hover:bg-violet-200 text-violet-800 font-bold rounded-lg border border-violet-200 transition flex items-center gap-1 cursor-pointer self-stretch sm:self-auto text-center justify-center text-[11px]"
                           >
                             Riwayat Log AI </button>
                         </div>
 
                         {aiOutput[b.id] && (
-                          <div className="p-3.5 bg-white border border-amber-150 rounded-lg text-xs leading-relaxed font-sans relative shadow-3xs animate-fade-in text-left">
+                          <div className="p-3.5 bg-white border border-amber-200 rounded-lg text-xs leading-relaxed font-sans relative shadow-3xs animate-fade-in text-left">
                             <div className="flex items-center gap-1.5 font-bold text-amber-950 mb-1">
                               <Sparkles className="h-3.5 w-3.5 text-amber-700 animate-pulse" />
                               <span>Hasil Analisis & Keaslian Pembayaran:</span>
@@ -5722,7 +5769,7 @@ export default function AdminDashboard({
           </div>
 
           {/* INTERNAL ACTIVITY LOG PANEL */}
-          <div className="bg-white rounded-2xl p-6 border border-slate-150 shadow-xs mt-6 font-sans">
+          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs mt-6 font-sans">
             <div className="flex items-center justify-between border-b border-dashed border-slate-100 pb-4 mb-5">
               <div>
                 <h4 className="font-extrabold text-sm text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -5749,7 +5796,7 @@ export default function AdminDashboard({
                       }
                     );
                   }}
-                  className="px-3 py-1 bg-red-50 hover:bg-red-100 text-red-700 text-[10px] font-bold rounded-lg transition border border-red-150 cursor-pointer"
+                  className="px-3 py-1 bg-red-50 hover:bg-red-100 text-red-700 text-[10px] font-bold rounded-lg transition border border-red-200 cursor-pointer"
                 >
                   Bersihkan Log️
                 </button>
@@ -5845,7 +5892,7 @@ export default function AdminDashboard({
                   Kelola Berita & Kegiatan
                 </h3>
 
-                <form onSubmit={handleAddNews} className="space-y-3 bg-emerald-55/20 p-4 rounded-xl border border-emerald-100">
+                <form onSubmit={handleAddNews} className="space-y-3 bg-emerald-50/40 p-4 rounded-xl border border-emerald-100">
                   <span className="text-[10px] uppercase font-bold text-emerald-800 block">Tulis Berita Baru</span>
                   <div>
                     <label className="text-xs font-medium text-gray-600 block mb-0.5">Judul Berita</label>
@@ -5967,7 +6014,7 @@ export default function AdminDashboard({
                   Kelola Pengumuman
                 </h3>
 
-                <form onSubmit={handleAddAnn} className="space-y-3 bg-amber-55/20 p-4 rounded-xl border border-amber-100">
+                <form onSubmit={handleAddAnn} className="space-y-3 bg-amber-50/40 p-4 rounded-xl border border-amber-100">
                   <span className="text-[10px] uppercase font-bold text-amber-800 block">Tulis Pengumuman Baru</span>
                   <div>
                     <label className="text-xs font-medium text-gray-600 block mb-0.5">Judul Pengumuman</label>
@@ -6057,7 +6104,7 @@ export default function AdminDashboard({
           ) : (
             <div className="space-y-6">
               {/* STATUS BANNER & ACTION BOX */}
-              <div className="bg-emerald-50/50 border border-emerald-150 p-5 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4 text-xs font-sans">
+              <div className="bg-emerald-50/50 border border-emerald-200 p-5 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4 text-xs font-sans">
                 <div className="space-y-1 text-left">
                   <div className="inline-flex items-center gap-1.5 bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full font-extrabold uppercase text-[9px] font-mono">
                     Aturan Konfirmasi Agenda Mandatori
@@ -6215,10 +6262,10 @@ export default function AdminDashboard({
                     </span>
                   </div>
 
-                  <div className="overflow-x-auto border border-gray-150 rounded-xl">
+                  <div className="overflow-x-auto border border-gray-200 rounded-xl">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead>
-                        <tr className="bg-gray-50 border-b border-gray-150">
+                        <tr className="bg-gray-50 border-b border-gray-200">
                           <th className="p-3 font-extrabold text-gray-500 uppercase tracking-wider text-[9px]">Agenda</th>
                           <th className="p-3 font-extrabold text-gray-500 uppercase tracking-wider text-[9px]">Tanggal</th>
                           <th className="p-3 font-extrabold text-gray-500 uppercase tracking-wider text-[9px]">Kategori</th>
@@ -6257,7 +6304,7 @@ export default function AdminDashboard({
                               <div className="flex items-center justify-center gap-1.5">
                                 <button
                                   onClick={() => handleEditEventClick(evt)}
-                                  className="p-1 bg-amber-55 hover:bg-amber-100 text-amber-700 rounded transition cursor-pointer"
+                                  className="p-1 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded transition cursor-pointer"
                                   title="Edit"
                                 >
                                   <Edit className="h-3 w-3" />
@@ -6393,7 +6440,7 @@ export default function AdminDashboard({
                 <button
                   type="button"
                   onClick={exportPpdbToExcel}
-                  className="px-3 py-1.5 bg-gradient-to-r from-emerald-800 to-teal-900 hover:from-emerald-750 hover:to-teal-850 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  className="px-3 py-1.5 bg-gradient-to-r from-emerald-800 to-teal-900 hover:from-emerald-700 hover:to-teal-800 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
                   title="Unduh seluruh database PCSB dalam format Excel (XLS)"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -6741,7 +6788,7 @@ export default function AdminDashboard({
                 }`}
               >
                 <span>Semua</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/20">{allSecurityLogs.length}</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/20">{allSecurityLogs.length}</span>
               </button>
 
               <button
@@ -6754,7 +6801,7 @@ export default function AdminDashboard({
                 }`}
               >
                 <span>Belum kembali</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-200/60 text-emerald-900 font-extrabold">{activeOutPermits.length}</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-200/60 text-emerald-900 font-extrabold">{activeOutPermits.length}</span>
               </button>
 
               <button
@@ -6768,7 +6815,7 @@ export default function AdminDashboard({
               >
                 <AlertCircle className="w-3.5 h-3.5" />
                 <span>Melewati batas</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-rose-200/60 text-rose-900 font-extrabold">{overduePermits.length}</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-200/60 text-rose-900 font-extrabold">{overduePermits.length}</span>
               </button>
 
               <button
@@ -6782,7 +6829,7 @@ export default function AdminDashboard({
               >
                 <Clock className="w-3.5 h-3.5" />
                 <span>Sedang berlaku</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-blue-200/60 text-blue-900 font-extrabold">{validActivePermits.length}</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-200/60 text-blue-900 font-extrabold">{validActivePermits.length}</span>
               </button>
 
               <button
@@ -6795,7 +6842,7 @@ export default function AdminDashboard({
                 }`}
               >
                 <span>Selesai</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700">{returnedPermits.length}</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700">{returnedPermits.length}</span>
               </button>
             </div>
 
@@ -6837,7 +6884,7 @@ export default function AdminDashboard({
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-150 bg-slate-50/80 text-[11px] font-extrabold uppercase text-slate-500">
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase text-slate-500">
                     <th className="py-3 px-4">Santri</th>
                     <th className="py-3 px-4">Jenis</th>
                     <th className="py-3 px-4">Mulai</th>
@@ -7117,8 +7164,9 @@ export default function AdminDashboard({
 
           {/* MODAL: TERBITKAN IZIN BARU (Centered for Mobile & PC) */}
           {isCreatePermitOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-              <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 my-auto animate-scale-in">
+            <ModalPortal>
+            <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 my-auto mx-auto max-h-[88dvh] overflow-y-auto">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div className="flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold">
@@ -7318,12 +7366,14 @@ export default function AdminDashboard({
                 </form>
               </div>
             </div>
+            </ModalPortal>
           )}
 
           {/* MODAL: LAPOR KEMBALI SANTRI (Centered for Mobile & PC) */}
           {returnModalTarget && (
-            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-scale-in text-left">
+            <ModalPortal>
+            <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 text-left my-auto mx-auto max-h-[88dvh] overflow-y-auto">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div className="flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold">
@@ -7433,6 +7483,7 @@ export default function AdminDashboard({
                 </div>
               </div>
             </div>
+            </ModalPortal>
           )}
         </div>
       )}
@@ -7513,7 +7564,7 @@ export default function AdminDashboard({
                 />
               </div>
               
-              <div className="grid grid-cols-2 sm:flex gap-2.5">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                 <select
                   value={studentClassFilter}
                   onChange={(e) => setStudentClassFilter(e.target.value)}
@@ -7576,7 +7627,7 @@ export default function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => downloadPrintableTableHTML('admin-students-printable-table', 'Database_Santri_Al_Asyariyah')}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-250 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5"
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5"
                   title="Cetak Tabel Data Santri"
                 >
                   <Printer className="h-3.5 w-3.5 text-slate-600" /> Cetak Data
@@ -7704,7 +7755,7 @@ export default function AdminDashboard({
 
                         {isExpanded && (
                           <tr>
-                            <td colSpan={8} className="p-4 bg-emerald-50/10 border-t border-emerald-100/60">
+                            <td colSpan={9} className="p-4 bg-emerald-50/10 border-t border-emerald-100/60">
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-gray-700 text-left animate-fade-in">
                                 <div>
                                   <span className="text-[10px] text-emerald-800/60 font-bold block uppercase">No. Kartu Keluarga (KK)</span>
@@ -7948,7 +7999,7 @@ export default function AdminDashboard({
                             {idx + 1}
                           </td>
                           <td className="py-3 px-4 font-mono font-bold text-indigo-900 text-[10px]">
-                            <span className="px-2 py-1 rounded bg-indigo-50 border border-indigo-150">
+                            <span className="px-2 py-1 rounded bg-indigo-50 border border-indigo-200">
                               {alumni.alumniId || `NIA.${alumni.tahunKeluar || '2026'}.${alumni.gender === 'Perempuan' ? 'P' : 'L'}.${alumni.nis || 'UNTITLED'}`}
                             </span>
                           </td>
@@ -8069,9 +8120,10 @@ export default function AdminDashboard({
 
             {/* DETAIL ALUMNI DIALOG MODAL (Centered Modal) */}
             {selectedAlumniForDetails && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/70 backdrop-blur-sm overflow-y-auto">
-                <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 flex flex-col my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] animate-fade-in">
-                  <div className="bg-gradient-to-r from-emerald-850 to-teal-900 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
+              <ModalPortal>
+              <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/70 backdrop-blur-sm overflow-y-auto">
+                <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 flex flex-col my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh]">
+                  <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
                     <div>
                       <h4 className="font-bold text-base flex items-center gap-2">Detail Alumni & Kelulusan</h4>
                       <p className="text-[10px] text-emerald-100 font-mono mt-0.5">ID Alumni: {selectedAlumniForDetails.alumniId || '-'}</p>
@@ -8260,6 +8312,7 @@ export default function AdminDashboard({
                   </div>
                 </div>
               </div>
+              </ModalPortal>
             )}
           </div>
         );
@@ -8399,7 +8452,7 @@ export default function AdminDashboard({
                 <h3 className="font-extrabold text-emerald-950 text-base flex items-center gap-1.5">
                   Manajemen Kamar & Kuota Santri
                 </h3>
-                <p className="text-xs text-emerald-850 max-w-2xl leading-relaxed">
+                <p className="text-xs text-emerald-800 max-w-2xl leading-relaxed">
                   Kelola kapasitas kamar asrama santri putra dan putri. Batas maksimal per kamar adalah 20 orang. Anda dapat memantau jumlah keterisian kamar secara real-time.
                 </p>
               </div>
@@ -8536,7 +8589,7 @@ export default function AdminDashboard({
                       {/* Capacity Bar */}
                       <div className="space-y-1.5 pt-2 border-t border-slate-50">
                         <div className="flex justify-between text-[11px] font-bold">
-                          <span className={isFull ? 'text-red-650' : 'text-emerald-800'}>
+                          <span className={isFull ? 'text-red-600' : 'text-emerald-800'}>
                             {isFull ? 'Kamar Penuh' : 'Tersedia'}
                           </span>
                           <span className="text-slate-700">
@@ -8701,9 +8754,10 @@ export default function AdminDashboard({
 
             {/* MODAL DIALOG: SELECT KETUA KAMAR */}
             {selectingKetuaRoom && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
-                <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 text-slate-800 animate-fade-in text-xs flex flex-col max-h-[88vh] sm:max-h-[90vh] my-auto mx-auto">
-                  <div className="bg-gradient-to-r from-emerald-850 to-teal-900 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
+              <ModalPortal>
+              <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
+                <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 text-slate-800 text-xs flex flex-col max-h-[88dvh] sm:max-h-[90dvh] my-auto mx-auto">
+                  <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
                     <div>
                       <h4 className="font-extrabold text-sm uppercase tracking-wider flex items-center gap-2">
                         Pilih / Ganti Ketua Kamar: {selectingKetuaRoom.name}
@@ -8870,13 +8924,15 @@ export default function AdminDashboard({
                   </div>
                 </div>
               </div>
+              </ModalPortal>
             )}
 
             {/* MODAL DIALOG: ADD / EDIT ROOM */}
             {(isAddRoomOpen || editingRoom) && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/70 backdrop-blur-sm overflow-y-auto">
-                <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 flex flex-col my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] animate-fade-in">
-                  <div className="bg-gradient-to-r from-emerald-850 to-teal-900 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
+              <ModalPortal>
+              <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/70 backdrop-blur-sm overflow-y-auto">
+                <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 flex flex-col my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh]">
+                  <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
                     <div>
                       <h4 className="font-bold text-base flex items-center gap-2">
                         {editingRoom ? `Edit Data Kamar: ${editingRoom.name}` : 'Tambah Kamar Asrama Baru'}
@@ -8999,7 +9055,7 @@ export default function AdminDashboard({
                                         <div className="flex items-center gap-1.5">
                                           <span className="font-extrabold text-slate-800 text-[11px] truncate">{idx + 1}. {student.fullName}</span>
                                           {isKetua && (
-                                            <span className="px-1.5 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[9px] rounded-full shrink-0 flex items-center gap-0.5">
+                                            <span className="px-1.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[9px] rounded-full shrink-0 flex items-center gap-0.5">
                                               Ketua
                                             </span>
                                           )}
@@ -9070,7 +9126,7 @@ export default function AdminDashboard({
                     })()}
 
                     <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 leading-normal text-[10px] space-y-1">
-                      <p className="font-bold">️ Ketentuan Kapasitas Kamar:</p>
+                      <p className="font-bold">Ketentuan Kapasitas Kamar:</p>
                       <p>Kapasitas kamar dapat ditentukan secara manual sesuai kapasitas aktual asrama. Pengurangan kuota di bawah jumlah santri aktif saat ini tidak diperbolehkan.</p>
                     </div>
 
@@ -9095,6 +9151,7 @@ export default function AdminDashboard({
                   </form>
                 </div>
               </div>
+              </ModalPortal>
             )}
           </div>
         );
@@ -9634,7 +9691,7 @@ export default function AdminDashboard({
               </div>
 
               {/* Total Summary and Explicit Save Button */}
-              <div className="pt-3 border-t border-gray-150 space-y-2.5">
+              <div className="pt-3 border-t border-gray-200 space-y-2.5">
                 <div className="flex justify-between items-center text-xs font-bold text-emerald-950">
                   <span>Total Tagihan Masuk Aktif:</span>
                   <span className="font-mono text-emerald-800 text-sm">
@@ -9805,7 +9862,7 @@ export default function AdminDashboard({
                           <div className="font-extrabold text-slate-900 flex items-center gap-1.5">
                             <span>{b.studentName}</span>
                             {isAlumni && (
-                              <span className="px-1.5 py-0.2 bg-purple-50 text-purple-700 rounded text-[9px] font-black uppercase tracking-wider border border-purple-200">
+                              <span className="px-1.5 py-0.5 bg-purple-50 text-purple-700 rounded text-[9px] font-black uppercase tracking-wider border border-purple-200">
                                 Alumni
                               </span>
                             )}
@@ -10124,7 +10181,7 @@ export default function AdminDashboard({
                         setBankFormNumber('');
                         setBankFormOwner('');
                       }}
-                      className="px-3 py-2 bg-gray-150 hover:bg-gray-200 text-slate-700 font-semibold rounded-lg text-xs cursor-pointer"
+                      className="px-3 py-2 bg-gray-200 hover:bg-gray-200 text-slate-700 font-semibold rounded-lg text-xs cursor-pointer"
                     >
                       Batal
                     </button>
@@ -10178,7 +10235,7 @@ export default function AdminDashboard({
                                    'bg-slate-50 text-slate-800 border-slate-100';
 
                     return (
-                      <div key={rek.id} className="p-4 border border-slate-150 rounded-xl hover:border-emerald-200 hover:bg-emerald-50/5 transition flex items-center justify-between gap-4">
+                      <div key={rek.id} className="p-4 border border-slate-200 rounded-xl hover:border-emerald-200 hover:bg-emerald-50/5 transition flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
                           <div className={`h-10 w-10 rounded-lg border flex items-center justify-center text-[9px] font-black uppercase shrink-0 ${logoBg}`}>
                             {bankShort}
@@ -10187,7 +10244,7 @@ export default function AdminDashboard({
                             <div className="font-extrabold text-slate-900 flex items-center gap-1.5">
                               {rek.bankName}
                               {isEWallet && (
-                                <span className="bg-indigo-100 text-indigo-800 text-[8px] font-mono font-bold px-1.5 py-0.2 rounded uppercase">
+                                <span className="bg-indigo-100 text-indigo-800 text-[8px] font-mono font-bold px-1.5 py-0.5 rounded uppercase">
                                   E-Wallet
                                 </span>
                               )}
@@ -10242,7 +10299,8 @@ export default function AdminDashboard({
                             }}
                             className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                             title="Hapus Rekening"
-                          >️
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
@@ -10276,7 +10334,7 @@ export default function AdminDashboard({
             </h3>
           </div>
 
-          <form onSubmit={handleAddStudent} className="space-y-6 text-xs">
+          <form noValidate onSubmit={handleAddStudent} className="space-y-6 text-xs">
             {/* Section 1: Data Diri */}
             <div className="bg-emerald-50/10 p-5 rounded-2xl border border-emerald-100/40 space-y-4">
               <h4 className="font-bold text-xs text-emerald-900 uppercase tracking-widest flex items-center gap-1.5 border-b border-emerald-100/50 pb-1.5">
@@ -10291,7 +10349,7 @@ export default function AdminDashboard({
                     value={newStdName}
                     onChange={(e) => setNewStdName(e.target.value)}
                     placeholder="Contoh: Muhammad Akhyar"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-semibold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-semibold"
                   />
                 </div>
                 <div>
@@ -10306,7 +10364,7 @@ export default function AdminDashboard({
                         setNewStdKamar(match.name);
                       }
                     }}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-semibold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-semibold"
                   >
                     <option value="Laki-laki">Laki-laki</option>
                     <option value="Perempuan">Perempuan</option>
@@ -10319,7 +10377,7 @@ export default function AdminDashboard({
                     value={newStdBirthPlace}
                     onChange={(e) => setNewStdBirthPlace(e.target.value)}
                     placeholder="Contoh: Semarang"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800"
                   />
                 </div>
                 <div>
@@ -10328,7 +10386,7 @@ export default function AdminDashboard({
                     type="date"
                     value={newStdBirthDate}
                     onChange={(e) => setNewStdBirthDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-semibold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-semibold"
                   />
                 </div>
 
@@ -10356,7 +10414,7 @@ export default function AdminDashboard({
                       <button 
                         type="button" 
                         onClick={() => setNewStdPhoto('')} 
-                        className="px-2 py-1 text-[9px] bg-red-100 text-red-750 rounded font-bold hover:bg-red-200 cursor-pointer transition"
+                        className="px-2 py-1 text-[9px] bg-red-100 text-red-700 rounded font-bold hover:bg-red-200 cursor-pointer transition"
                       >
                         Hapus Foto </button>
                     </div>
@@ -10377,7 +10435,7 @@ export default function AdminDashboard({
                     required
                     value={newStdKamar}
                     onChange={(e) => setNewStdKamar(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-bold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold"
                   >
                     <option value="">-- Pilih Kamar --</option>
                     <option value="Luar Pondok">Luar Pondok (Tidak Menetap)</option>
@@ -10396,7 +10454,7 @@ export default function AdminDashboard({
                   <select
                     value={newStdClassFormal}
                     onChange={(e) => setNewStdClassFormal(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-bold bg-white text-xs"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold bg-white text-xs"
                     required
                   >
                     {availableFormalClasses.map((cls) => (
@@ -10409,7 +10467,7 @@ export default function AdminDashboard({
                   <select
                     value={newStdClassMadrasah}
                     onChange={(e) => setNewStdClassMadrasah(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-bold bg-white text-xs"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold bg-white text-xs"
                     required
                   >
                     {availableMadrasahClasses.map((cls) => (
@@ -10433,7 +10491,7 @@ export default function AdminDashboard({
                     value={newStdParent}
                     onChange={(e) => setNewStdParent(e.target.value)}
                     placeholder="Contoh: Budi Santoso"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-semibold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-semibold"
                   />
                 </div>
                 <div>
@@ -10444,7 +10502,7 @@ export default function AdminDashboard({
                     value={newStdPhone}
                     onChange={(e) => setNewStdPhone(e.target.value)}
                     placeholder="Contoh: 628123456789"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 font-mono text-slate-800 font-semibold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono text-slate-800 font-semibold"
                   />
                 </div>
                 <div>
@@ -10454,7 +10512,7 @@ export default function AdminDashboard({
                     value={newStdFatherName}
                     onChange={(e) => setNewStdFatherName(e.target.value)}
                     placeholder="Contoh: Ahmad"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800"
                   />
                 </div>
                 <div>
@@ -10464,17 +10522,17 @@ export default function AdminDashboard({
                     value={newStdMotherName}
                     onChange={(e) => setNewStdMotherName(e.target.value)}
                     placeholder="Contoh: Siti"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800"
                   />
                 </div>
                 <div className="md:col-span-2">
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Email Kredensial (Opsional)</label>
                   <input
-                    type="email"
+                    type="text"
                     value={newStdEmail}
                     onChange={(e) => setNewStdEmail(e.target.value)}
                     placeholder="Biarkan kosong untuk generate otomatis"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-mono"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-mono"
                   />
                 </div>
                 <div className="md:col-span-2">
@@ -10484,7 +10542,7 @@ export default function AdminDashboard({
                     value={newStdAddress}
                     onChange={(e) => setNewStdAddress(e.target.value)}
                     placeholder="Contoh: Jl. Raya Modung, Langpanggang, Modung, Bangkalan, Jawa Timur"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800"
                   />
                 </div>
               </div>
@@ -10503,7 +10561,7 @@ export default function AdminDashboard({
                     value={newStdNik}
                     onChange={(e) => setNewStdNik(e.target.value)}
                     placeholder="16 digit NIK..."
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 font-mono text-slate-800"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono text-slate-800"
                   />
                 </div>
                 <div>
@@ -10513,7 +10571,7 @@ export default function AdminDashboard({
                     value={newStdKk}
                     onChange={(e) => setNewStdKk(e.target.value)}
                     placeholder="16 digit No KK..."
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 font-mono text-slate-800"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono text-slate-800"
                   />
                 </div>
               </div>
@@ -10593,7 +10651,7 @@ export default function AdminDashboard({
                     name="newFormalClass"
                     required
                     placeholder="Contoh: VII SMP Formal, X MA Formal..."
-                    className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-bold bg-white"
+                    className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold bg-white"
                   />
                   <button
                     type="submit"
@@ -10684,7 +10742,7 @@ export default function AdminDashboard({
                     name="newMadrasahClass"
                     required
                     placeholder="Contoh: 1A MTs Diniyah, 1A MA Diniyah..."
-                    className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-750 text-slate-800 font-bold bg-white"
+                    className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold bg-white"
                   />
                   <button
                     type="submit"
@@ -10958,7 +11016,7 @@ export default function AdminDashboard({
             )}
           </div>
 
-          <form onSubmit={(e) => e.preventDefault()} className="space-y-4 text-xs">
+          <form noValidate onSubmit={(e) => { e.preventDefault(); handleSavePortalSettings(); }} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-emerald-900 uppercase mb-1">Nama Pondok Pesantren</label>
@@ -11110,6 +11168,132 @@ export default function AdminDashboard({
                       Hapus Logo
                     </button>
                   )}
+                </div>
+              </div>
+
+              {/* Foto Halaman Awal Pesantren & Tautan Video Profil */}
+              <div className="md:col-span-2 bg-slate-50/90 p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-emerald-950 uppercase">
+                      Foto Halaman Awal Pesantren (Banner Utama / Di Bawah Navbar)
+                    </label>
+                    <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                      Foto ini ditampilkan di tampilan awal beranda bersama sambutan portal, tombol Pendaftaran Santri Baru, dan Video Profil. Disarankan foto horizontal gedung/masjid pondok.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                  <label className="bg-emerald-800 hover:bg-emerald-900 text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer transition active:scale-95 gap-1.5 shadow-sm">
+                    <UploadCloud className="h-4 w-4" /> Unggah Foto Pesantren
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/jpg,image/webp"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 6 * 1024 * 1024) {
+                          showAlert('danger', 'Ukuran file foto terlalu besar! Maksimal 6MB.');
+                          return;
+                        }
+                        try {
+                          const compressed = await compressImage(file, 1280, 720, 0.82);
+                          if (!compressed) throw new Error('Gagal memproses gambar');
+                          let finalHeroUrl = compressed;
+                          try {
+                            const upRes = await fetch('/api/upload', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ dataUrl: compressed, filename: file.name, category: 'hero' })
+                            });
+                            if (upRes.ok) {
+                              const upJson = await upRes.json();
+                              if (upJson?.url) finalHeroUrl = upJson.url;
+                            }
+                          } catch {}
+                          setEditSettings(prev => ({ ...prev, heroImageUrl: finalHeroUrl }));
+                          setIsSettingsDirty(true);
+                          showAlert('success', 'Foto halaman awal pesantren siap disimpan! Klik tombol "Simpan Pengaturan Portal".');
+                        } catch (err: any) {
+                          showAlert('danger', `Gagal memuat foto pesantren: ${err?.message || 'Format gambar tidak didukung'}`);
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <input
+                    type="text"
+                    placeholder="Atau tempel URL foto pesantren (https://...)"
+                    value={editSettings.heroImageUrl?.startsWith('data:') ? '' : (editSettings.heroImageUrl || '')}
+                    onChange={(e) => {
+                      setEditSettings({ ...editSettings, heroImageUrl: e.target.value.trim() });
+                      setIsSettingsDirty(true);
+                    }}
+                    className="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono"
+                  />
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditSettings({ ...editSettings, heroImageUrl: '/pesantren_hero.jpg' });
+                        setIsSettingsDirty(true);
+                        showAlert('success', 'Foto pesantren dikembalikan ke foto bawaan sistem.');
+                      }}
+                      className="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
+                    >
+                      Reset Bawaan
+                    </button>
+                    {editSettings.heroImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditSettings({ ...editSettings, heroImageUrl: '' });
+                          setIsSettingsDirty(true);
+                        }}
+                        className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition cursor-pointer"
+                      >
+                        Hapus Foto
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Preview Banner 16:9 */}
+                <div className="relative w-full max-w-md aspect-video rounded-xl overflow-hidden border border-slate-200 bg-slate-200 shadow-xs">
+                  <img
+                    src={editSettings.heroImageUrl || '/pesantren_hero.jpg'}
+                    alt="Pratinjau Foto Halaman Awal Pesantren"
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = '/pesantren_hero.jpg';
+                    }}
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent flex items-end p-3">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 block">Pratinjau Tampilan Awal</span>
+                      <span className="text-xs font-extrabold text-white">{editSettings.schoolName || "Pondok Pesantren Al-Asy'ariyah"}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200">
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                    Tautan Video Profil Pesantren (YouTube / Link Video - Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: https://www.youtube.com/watch?v=... (kosongkan untuk profil bawaan)"
+                    value={editSettings.profileVideoUrl || ''}
+                    onChange={(e) => {
+                      setEditSettings({ ...editSettings, profileVideoUrl: e.target.value.trim() });
+                      setIsSettingsDirty(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono"
+                  />
                 </div>
               </div>
 
@@ -11424,7 +11608,7 @@ export default function AdminDashboard({
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-6 border-t border-emerald-100 mt-6 bg-slate-50/80 p-4 rounded-xl border border-slate-200">
               <div>
                 <p className="font-bold text-xs text-emerald-950">
-                  {isSettingsDirty ? '️ Ada perubahan pengaturan portal yang belum disimpan.' : '️ Semua pengaturan portal telah tersimpan.'}
+                  {isSettingsDirty ? 'Ada perubahan pengaturan portal yang belum disimpan.' : 'Semua pengaturan portal telah tersimpan.'}
                 </p>
                 <p className="text-[11px] text-gray-500 mt-0.5">
                   Klik tombol simpan untuk menerapkan seluruh perubahan secara permanen ke server dan penyimpanan lokal.
@@ -11457,14 +11641,15 @@ export default function AdminDashboard({
           </form>
 
           {/* MODAL GENERATOR SKRIP SQL SUPABASE */}
+          <ModalPortal>
           <AnimatePresence>
             {showSqlModal && (
-              <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+              <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
                 <motion.div
                   initial={{ opacity: 0, scale: 0.95 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.95 }}
-                  className="bg-slate-900 text-white rounded-2xl p-4 sm:p-6 max-w-3xl w-full max-h-[88vh] sm:max-h-[85vh] flex flex-col border border-amber-600/70 shadow-2xl my-auto mx-auto"
+                  className="bg-slate-900 text-white rounded-2xl p-4 sm:p-6 max-w-3xl w-full max-h-[88dvh] sm:max-h-[85dvh] flex flex-col border border-amber-600/70 shadow-2xl my-auto mx-auto"
                 >
                   <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
                     <div className="flex items-center gap-2">
@@ -11680,6 +11865,7 @@ export default function AdminDashboard({
               </div>
             )}
           </AnimatePresence>
+          </ModalPortal>
         </div>
       )}
 
@@ -13148,7 +13334,8 @@ export default function AdminDashboard({
                                     }}
                                     className="text-[10px] text-emerald-800 hover:text-emerald-950 hover:underline flex items-center gap-0.5 cursor-pointer font-medium"
                                     title="Edit / Ubah Nama Pengurus"
-                                  >️ Ubah
+                                  >
+                                    <Edit className="h-3 w-3" /> Ubah
                                   </button>
                                 </div>
                               )}
@@ -13276,7 +13463,7 @@ export default function AdminDashboard({
               >
                 <span>Pendaftaran Offline & Akun</span>
                 {forgotRequests.filter(r => r.status === 'Pending').length > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-400 text-amber-950 animate-pulse">
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-amber-950 animate-pulse">
                     {forgotRequests.filter(r => r.status === 'Pending').length}
                   </span>
                 )}
@@ -13453,7 +13640,7 @@ export default function AdminDashboard({
                             </div>
                             
                             <p className="text-[11px] text-gray-500 font-medium">
-                              No. WA Wali/Pengirim: <strong className="font-mono text-emerald-850">+{req.parentPhone}</strong>
+                              No. WA Wali/Pengirim: <strong className="font-mono text-emerald-800">+{req.parentPhone}</strong>
                             </p>
 
                             {isOfflineReg && (
@@ -13741,9 +13928,9 @@ export default function AdminDashboard({
                            log.type.toLowerCase().includes(term) ||
                            log.message.toLowerCase().includes(term);
                   }).map(log => (
-                    <div key={log.id} className="p-3 bg-gray-50 border border-gray-150 rounded-xl text-[11px] space-y-1">
+                    <div key={log.id} className="p-3 bg-gray-50 border border-gray-200 rounded-xl text-[11px] space-y-1">
                       <div className="flex justify-between items-center">
-                        <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded font-sans uppercase tracking-tight ${
+                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded font-sans uppercase tracking-tight ${
                           log.type.includes('Lupa') 
                             ? 'bg-purple-100 text-purple-800' 
                             : log.type.includes('Diterima') 
@@ -13813,7 +14000,7 @@ export default function AdminDashboard({
 
               <div>
                 <label className="block text-[10px] uppercase font-extrabold text-gray-500 mb-1">Metode Periode</label>
-                <div className="grid grid-cols-2 gap-1 bg-gray-50 p-1 rounded-lg border border-gray-150">
+                <div className="grid grid-cols-2 gap-1 bg-gray-50 p-1 rounded-lg border border-gray-200">
                   <button
                     type="button"
                     onClick={() => setReportPeriod('bulanan')}
@@ -14078,7 +14265,7 @@ export default function AdminDashboard({
                 ) : null}
                 <div className="flex-1 text-left">
                   <h4 className="text-teal-950 font-black text-sm tracking-wide uppercase leading-tight">{settings.schoolName || "Pondok Pesantren Al-Asy'ariyah"}</h4>
-                  <p className="text-[10px] italic font-sans text-teal-850 font-bold tracking-wide uppercase">PORTAL ADMINISTRASI PESANTREN LINTAS-SEKTORAL</p>
+                  <p className="text-[10px] italic font-sans text-teal-800 font-bold tracking-wide uppercase">PORTAL ADMINISTRASI PESANTREN LINTAS-SEKTORAL</p>
                   <p className="text-[9px] text-gray-500 max-w-md leading-relaxed mt-0.5">
                     {settings.address || "Jl. Raya Modung, Langpanggang, Modung, Bangkalan, Jawa Timur"}<br />
                     {settings.phone ? `Hubungi: ${settings.phone} | ` : ''} Email: {settings.email || "info@alasyariyah.sch.id"}
@@ -14103,7 +14290,7 @@ export default function AdminDashboard({
             </div>
 
             {/* Table Area */}
-            <div className="overflow-x-auto border border-gray-150 rounded-xl">
+            <div className="overflow-x-auto border border-gray-200 rounded-xl">
               <table className="w-full text-xs text-left border-collapse">
                 
                 {/* 1. PCSB Table Headers */}
@@ -14120,7 +14307,7 @@ export default function AdminDashboard({
                         <th className="p-3 font-extrabold text-[10px] uppercase text-gray-500">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-150">
+                    <tbody className="divide-y divide-gray-200">
                       {(() => {
                         const rawPcsb = [...ppdbList, ...ppdbArchive];
                         const allPcsb = Array.from(new Map(rawPcsb.map(item => [item.id, item])).values());
@@ -14181,7 +14368,7 @@ export default function AdminDashboard({
                         <th className="p-3 font-extrabold text-[10px] uppercase text-gray-500 text-center">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-150">
+                    <tbody className="divide-y divide-gray-200">
                       {(() => {
                         const allLogs: HealthLog[] = [];
                         students.forEach(s => {
@@ -14222,7 +14409,7 @@ export default function AdminDashboard({
                               <button
                                 type="button"
                                 onClick={() => setPrintHealthLog(item)}
-                                className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-850 rounded text-[10px] font-bold cursor-pointer transition flex items-center gap-1 mx-auto"
+                                className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-800 rounded text-[10px] font-bold cursor-pointer transition flex items-center gap-1 mx-auto"
                               >
                                 Lihat Surat
                               </button>
@@ -14250,7 +14437,7 @@ export default function AdminDashboard({
                         <th className="p-3 font-extrabold text-[10px] uppercase text-gray-500 text-center">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-150">
+                    <tbody className="divide-y divide-gray-200">
                       {(() => {
                         const allLogs: SecurityLog[] = [];
                         students.forEach(s => {
@@ -14281,7 +14468,7 @@ export default function AdminDashboard({
                           <tr key={item.id} className="hover:bg-gray-50">
                             <td className="p-3 text-center font-mono text-gray-400">{idx + 1}</td>
                             <td className="p-3 font-extrabold text-gray-900">{item.studentName}</td>
-                            <td className="p-3 font-medium text-emerald-850">{item.permitType}</td>
+                            <td className="p-3 font-medium text-emerald-800">{item.permitType}</td>
                             <td className="p-3 font-mono">{item.outDate.replace('T', ' ')}</td>
                             <td className="p-3 font-mono">{item.expectedReturnDate.replace('T', ' ')}</td>
                             <td className="p-3 font-mono">{item.actualReturnDate ? item.actualReturnDate.replace('T', ' ') : '-'}</td>
@@ -14326,7 +14513,7 @@ export default function AdminDashboard({
                                 <button
                                   type="button"
                                   onClick={() => setPrintSecurityLog(item)}
-                                  className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-850 rounded text-[10px] font-bold cursor-pointer transition flex items-center gap-1"
+                                  className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold cursor-pointer transition flex items-center gap-1"
                                 >
                                   Lihat Surat
                                 </button>
@@ -14354,7 +14541,7 @@ export default function AdminDashboard({
                         <th className="p-3 font-extrabold text-[10px] uppercase text-gray-500 text-center">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-150">
+                    <tbody className="divide-y divide-gray-200">
                       {(() => {
                         const allLogs: DisciplineLog[] = [];
                         students.forEach(s => {
@@ -14407,7 +14594,7 @@ export default function AdminDashboard({
                               <button
                                 type="button"
                                 onClick={() => setPrintDisciplineLog(item)}
-                                className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-850 rounded text-[10px] font-bold cursor-pointer transition flex items-center gap-1 mx-auto"
+                                className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded text-[10px] font-bold cursor-pointer transition flex items-center gap-1 mx-auto"
                               >
                                 Lihat Surat
                               </button>
@@ -14433,7 +14620,7 @@ export default function AdminDashboard({
                         <th className="p-3 font-extrabold text-[10px] uppercase text-gray-500">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-150">
+                    <tbody className="divide-y divide-gray-200">
                       {(() => {
                         const matchDate = (dateStr?: string) => {
                           if (!dateStr) return false;
@@ -14483,7 +14670,7 @@ export default function AdminDashboard({
               </div>
               <div className="text-left relative ml-auto w-[280px]">
                 <div>
-                  <p className="text-gray-650 font-medium">{getCityFromAddress(settings.address)}, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+                  <p className="text-gray-600 font-medium">{getCityFromAddress(settings.address)}, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
                   <p className="font-bold text-gray-900 leading-tight">Pengasuh Pondok Pesantren</p>
                 </div>
                 
@@ -14563,9 +14750,9 @@ export default function AdminDashboard({
                       }
                     );
                   }}
-                  className="px-3 py-1.5 border border-rose-200 text-rose-650 hover:bg-rose-50 text-[10px] font-bold rounded-lg transition"
+                  className="px-3 py-1.5 border border-rose-200 text-rose-700 hover:bg-rose-50 text-[10px] font-bold rounded-lg transition cursor-pointer"
                 >
-                  Clear Log️
+                  Clear Log
                 </button>
               </div>
             </div>
@@ -14584,19 +14771,19 @@ export default function AdminDashboard({
               </div>
               <div className="bg-emerald-50/50 p-3 rounded-xl border border-emerald-100 text-center">
                 <div className="text-[9px] text-emerald-700 font-bold uppercase tracking-wider">Izin Keluar/Pulang</div>
-                <div className="text-base font-black text-emerald-850 mt-0.5">
+                <div className="text-base font-black text-emerald-800 mt-0.5">
                   {outboundLettersLog.filter(l => l.type.includes('Izin')).length}
                 </div>
               </div>
               <div className="bg-rose-50/50 p-3 rounded-xl border border-rose-100 text-center">
                 <div className="text-[9px] text-rose-700 font-bold uppercase tracking-wider">Sanksi & Takzir</div>
-                <div className="text-base font-black text-rose-850 mt-0.5">
+                <div className="text-base font-black text-rose-800 mt-0.5">
                   {outboundLettersLog.filter(l => l.type.includes('Takzir') || l.type.includes('Sanksi')).length}
                 </div>
               </div>
               <div className="bg-indigo-50/50 p-3 rounded-xl border border-indigo-100 text-center">
                 <div className="text-[9px] text-indigo-700 font-bold uppercase tracking-wider">Surat Sakit/Medis</div>
-                <div className="text-base font-black text-indigo-850 mt-0.5">
+                <div className="text-base font-black text-indigo-800 mt-0.5">
                   {outboundLettersLog.filter(l => l.type.includes('Sakit') || l.type.includes('Medis')).length}
                 </div>
               </div>
@@ -14619,14 +14806,14 @@ export default function AdminDashboard({
                     }
                   });
                 }}
-                className="w-full text-xs px-3 py-1.5 border border-emerald-150 rounded-lg bg-emerald-50/10 placeholder-slate-400 focus:ring-1 focus:ring-emerald-700 focus:outline-none"
+                className="w-full text-xs px-3 py-1.5 border border-emerald-200 rounded-lg bg-emerald-50/10 placeholder-slate-400 focus:ring-1 focus:ring-emerald-700 focus:outline-none"
               />
             </div>
 
             {/* Letters Log Table */}
-            <div className="overflow-x-auto border border-gray-150 rounded-xl">
+            <div className="overflow-x-auto border border-gray-200 rounded-xl">
               <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-emerald-50 text-emerald-950 border-b border-gray-150">
+                <thead className="bg-emerald-50 text-emerald-950 border-b border-gray-200">
                   <tr>
                     <th className="p-3 font-extrabold text-[10px] uppercase w-12 text-center">No</th>
                     <th className="p-3 font-extrabold text-[10px] uppercase w-24">Tanggal</th>
@@ -14648,7 +14835,7 @@ export default function AdminDashboard({
                     [...outboundLettersLog].reverse().map((item, idx) => (
                       <tr key={item.id} className="outbound-log-row hover:bg-slate-50/60 transition">
                         <td className="p-3 text-center font-mono text-gray-400 font-bold">{idx + 1}</td>
-                        <td className="p-3 font-mono text-gray-650">{item.date}</td>
+                        <td className="p-3 font-mono text-gray-600">{item.date}</td>
                         <td className="p-3 font-bold text-teal-900">{item.type}</td>
                         <td className="p-3 font-mono text-amber-800 font-bold">{item.letterNo}</td>
                         <td className="p-3 font-extrabold text-slate-800">{item.recipient}</td>
@@ -14667,7 +14854,8 @@ export default function AdminDashboard({
                             }}
                             className="p-1 text-rose-600 hover:bg-rose-50 rounded transition cursor-pointer"
                             title="Hapus Arsip"
-                          >️
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </td>
                       </tr>
@@ -14995,8 +15183,9 @@ export default function AdminDashboard({
 
       {/* MODAL: DETAIL LOG AUDIT PENGURUS */}
       {selectedStaffLogDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-emerald-100 transform transition-all my-auto mx-auto max-h-[90vh] flex flex-col">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-emerald-100 transform transition-all my-auto mx-auto max-h-[88dvh] flex flex-col">
             <div className="bg-gradient-to-r from-emerald-800 to-teal-950 p-4 text-white flex justify-between items-center">
               <div className="flex items-center gap-2">
                 <Clock className="w-5 h-5 text-amber-300" />
@@ -15070,28 +15259,41 @@ export default function AdminDashboard({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: EDIT DATA SANTRI / ALUMNI */}
       {editingStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/70 backdrop-blur-sm overflow-y-auto">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/70 backdrop-blur-sm overflow-y-auto">
           <form 
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
+              const trimmedName = (editingStudent.fullName || '').trim();
+              const trimmedNis = (editingStudent.nis || '').trim();
+              if (!trimmedName) {
+                showAlert('danger', 'Nama Lengkap santri wajib diisi.');
+                return;
+              }
+              if (!trimmedNis) {
+                showAlert('danger', 'NIS santri wajib diisi.');
+                return;
+              }
               // Validation: Ensure NIS is unique
-              const duplicateNis = students.some(s => s.id !== editingStudent.id && s.nis === editingStudent.nis);
+              const duplicateNis = students.some(s => s.id !== editingStudent.id && s.nis === trimmedNis);
               if (duplicateNis) {
-                showAlert('danger', `Gagal menyimpan: NIS ${editingStudent.nis} sudah digunakan oleh santri lain!`);
+                showAlert('danger', `Gagal menyimpan: NIS ${trimmedNis} sudah digunakan oleh santri lain!`);
                 return;
               }
               // Validation: Capacity check for room transfer (pemindahan santri)
               const originalStudent = students.find(s => s.id === editingStudent.id);
-              const isRoomChanged = originalStudent && originalStudent.kamar !== editingStudent.kamar;
+              const isRoomChanged = originalStudent && !isSameRoom(originalStudent.kamar, editingStudent.kamar);
               if (isRoomChanged && editingStudent.kamar && editingStudent.kamar !== 'Luar Pondok' && editingStudent.status === 'Aktif') {
                 const allRooms = rooms || [];
-                const roomObj = allRooms.find(r => r.name.toUpperCase() === editingStudent.kamar.toUpperCase());
+                const roomObj = allRooms.find(r => isSameRoom(r.name, editingStudent.kamar));
                 const limit = roomObj ? roomObj.capacity : 20;
-                const occupants = students.filter(s => s.id !== editingStudent.id && s.status === 'Aktif' && s.kamar?.toUpperCase() === editingStudent.kamar.toUpperCase()).length;
+                const occupants = students.filter(s => s.id !== editingStudent.id && s.status === 'Aktif' && isSameRoom(s.kamar, editingStudent.kamar)).length;
                 if (occupants >= limit) {
                   showAlert('danger', `PERINGATAN: Kapasitas Kamar ${editingStudent.kamar.toUpperCase()} sudah penuh! (Terisi: ${occupants}/${limit} orang). Silakan pilih kamar lain.`);
                   return;
@@ -15102,7 +15304,8 @@ export default function AdminDashboard({
               const finalClass = `${finalClassFormal} • ${finalClassMadrasah}`;
               const updatedStudent: Student = {
                 ...editingStudent,
-                fullName: (editingStudent.fullName || '').trim(),
+                nis: trimmedNis,
+                fullName: trimmedName,
                 classFormal: finalClassFormal,
                 classMadrasah: finalClassMadrasah,
                 classPagi: finalClassMadrasah,
@@ -15132,7 +15335,7 @@ export default function AdminDashboard({
                 };
                 setAlumniList(prev => {
                   const next = [alumniObj, ...prev.filter(a => a.id !== alumniObj.id)];
-                  localStorage.setItem('pesantren_alumni', JSON.stringify(next));
+                  try { localStorage.setItem('pesantren_alumni', JSON.stringify(next)); } catch (storageErr) {}
                   return next;
                 });
                 markLocalDataChanged('alumni');
@@ -15151,8 +15354,12 @@ export default function AdminDashboard({
               const updatedBillsList = bills.map(b => b.studentId === editingStudent.id ? { ...b, studentName: updatedStudent.fullName } : b);
               setStudents(updatedStudentsList);
               setBills(updatedBillsList);
-              localStorage.setItem('pesantren_students', JSON.stringify(updatedStudentsList));
-              localStorage.setItem('pesantren_bills', JSON.stringify(updatedBillsList));
+              try {
+                localStorage.setItem('pesantren_students', JSON.stringify(updatedStudentsList));
+                localStorage.setItem('pesantren_bills', JSON.stringify(updatedBillsList));
+              } catch (storageErr) {
+                console.warn('localStorage penuh saat menyimpan edit santri:', storageErr);
+              }
               markLocalDataChanged('students');
               markLocalDataChanged('bills');
 
@@ -15190,9 +15397,9 @@ export default function AdminDashboard({
               setEditingStudent(null);
               showAlert('success', 'Data santri/alumni berhasil diperbarui!');
             }}
-            className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 flex flex-col my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] animate-fade-in"
+            className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 flex flex-col my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh]"
           >
-            <div className="bg-gradient-to-r from-emerald-850 to-teal-900 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
+            <div className="bg-gradient-to-r from-emerald-800 to-teal-900 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
               <div>
                 <h4 className="font-bold text-base">Edit Data Santri</h4>
                 <p className="text-[10px] text-emerald-100">Perbarui rincian informasi dan status madrasah santri</p>
@@ -15207,21 +15414,19 @@ export default function AdminDashboard({
             </div>
 
             <div className="p-4 sm:p-6 space-y-3.5 flex-1 overflow-y-auto text-xs text-left">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Nama Lengkap</label>
                   <input
                     type="text"
-                    required
                     value={editingStudent.fullName || ''}
                     onChange={(e) => setEditingStudent({ ...editingStudent, fullName: e.target.value })}
-                    className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs"
+                    className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-semibold"
                   />
                 </div>
                 <div>
                   <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Kamar Santri</label>
                   <select
-                    required={editingStudent.status !== 'Alumni'}
                     disabled={editingStudent.status === 'Alumni'}
                     value={editingStudent.status === 'Alumni' ? '' : (editingStudent.kamar || '')}
                     onChange={(e) => setEditingStudent({ ...editingStudent, kamar: e.target.value })}
@@ -15233,8 +15438,8 @@ export default function AdminDashboard({
                       <>
                         <option value="">-- Pilih Kamar --</option>
                         <option value="Luar Pondok">Luar Pondok (Tidak Menetap)</option>
-                        {(rooms || []).filter(r => r.gender === editingStudent.gender).map(r => {
-                          const occupants = students.filter(s => s.id !== editingStudent.id && s.status === 'Aktif' && s.kamar?.toUpperCase() === r.name.toUpperCase()).length;
+                        {(rooms || []).filter(r => !editingStudent.gender || r.gender === editingStudent.gender).map(r => {
+                          const occupants = students.filter(s => s.id !== editingStudent.id && s.status === 'Aktif' && isSameRoom(s.kamar, r.name)).length;
                           return (
                             <option key={r.id} value={r.name}>
                               {r.name} (Terisi: {occupants}/{r.capacity})
@@ -15351,17 +15556,26 @@ export default function AdminDashboard({
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-
                 <div>
                   <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">NIS (Nomor Induk Santri)</label>
                   <input
                     type="text"
-                    required
-                    maxLength={4}
+                    maxLength={30}
                     value={editingStudent.nis || ''}
                     onChange={(e) => setEditingStudent({ ...editingStudent, nis: e.target.value })}
                     className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-mono font-bold text-amber-700"
                   />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Jenis Kelamin</label>
+                  <select
+                    value={editingStudent.gender || 'Laki-laki'}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, gender: e.target.value as 'Laki-laki' | 'Perempuan' })}
+                    className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
+                  >
+                    <option value="Laki-laki">Laki-laki (Putra)</option>
+                    <option value="Perempuan">Perempuan (Putri)</option>
+                  </select>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -15452,7 +15666,6 @@ export default function AdminDashboard({
                       <label className="block text-[9px] uppercase font-bold text-gray-500 mb-0.5">Tahun Keluar / Lulus</label>
                       <input
                         type="text"
-                        required
                         value={editingStudent.tahunKeluar || new Date().getFullYear().toString()}
                         onChange={(e) => {
                           const year = e.target.value.replace(/\D/g, '');
@@ -15489,7 +15702,6 @@ export default function AdminDashboard({
                   <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Nama Wali/Orang Tua</label>
                   <input
                     type="text"
-                    required
                     value={editingStudent.parentName || ''}
                     onChange={(e) => setEditingStudent({ ...editingStudent, parentName: e.target.value })}
                     className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs"
@@ -15499,7 +15711,6 @@ export default function AdminDashboard({
                   <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Kontak HP Orang Tua</label>
                   <input
                     type="text"
-                    required
                     value={editingStudent.parentPhone || ''}
                     onChange={(e) => setEditingStudent({ ...editingStudent, parentPhone: e.target.value })}
                     className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-mono"
@@ -15510,8 +15721,7 @@ export default function AdminDashboard({
               <div>
                 <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Email Akun Login Wali</label>
                 <input
-                  type="email"
-                  required
+                  type="text"
                   value={editingStudent.email || ''}
                   onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })}
                   className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-mono"
@@ -15522,7 +15732,6 @@ export default function AdminDashboard({
                 <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Alamat Domisili Rumah</label>
                 <textarea
                   rows={2}
-                  required
                   value={editingStudent.address || ''}
                   onChange={(e) => setEditingStudent({ ...editingStudent, address: e.target.value })}
                   className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs"
@@ -15547,15 +15756,17 @@ export default function AdminDashboard({
             </div>
           </form>
         </div>
+        </ModalPortal>
       )}
 
       {/* PROCEDUR RIBET: MODAL DETAILED DELETION */}
       {tightDeleteStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-red-950/80 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-red-200 text-xs text-left animate-fade-in my-auto mx-auto flex flex-col max-h-[88vh] sm:max-h-[90vh]">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-red-950/80 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-red-200 text-xs text-left my-auto mx-auto flex flex-col max-h-[88dvh] sm:max-h-[90dvh]">
             <div className="bg-gradient-to-r from-red-800 to-rose-950 text-white p-4 sm:p-5 flex justify-between items-center shrink-0">
               <div>
-                <h4 className="font-extrabold text-sm uppercase tracking-wide">️ Prosedur Penghapusan Ketat (Maksimal)</h4>
+                <h4 className="font-extrabold text-sm uppercase tracking-wide">Prosedur Penghapusan Ketat (Maksimal)</h4>
                 <p className="text-[10px] text-red-100">Langkah pengamanan ganda untuk mencegah kesalahan fatal penghapusan data santri.</p>
               </div>
               <button 
@@ -15568,7 +15779,7 @@ export default function AdminDashboard({
             </div>
 
             <div className="p-5 space-y-4">
-              <div className="bg-rose-50 text-rose-900 p-3.5 rounded-xl border border-rose-150 leading-relaxed space-y-1.5">
+              <div className="bg-rose-50 text-rose-900 p-3.5 rounded-xl border border-rose-200 leading-relaxed space-y-1.5">
                 <p className="font-black text-rose-950 text-[11px] uppercase tracking-wider">Pemberitahuan Sistem Keamanan:</p>
                 <p>
                   Penghapusan data santri <strong className="font-black text-red-800 underline">{tightDeleteStudent.fullName}</strong> bersifat <strong>PERMANEN</strong> dan tidak dapat dibatalkan. Tindakan ini akan menghapus seluruh data akademik, catatan kedisiplinan, riwayat kesehatan, dan tagihan keuangan yang bersangkutan.
@@ -15707,6 +15918,7 @@ export default function AdminDashboard({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: CETAK REKAPITULASI TAGIHAN SANTRI (A4 PDF) */}
@@ -15772,11 +15984,12 @@ export default function AdminDashboard({
 
       {/* MODAL: CETAK KWITANSI RESMI (ADMIN PERSPECTIVE APPROVED) */}
       {receiptBill && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-4 sm:p-8 border border-emerald-100 flex flex-col justify-between print:shadow-none print:border-none print:p-0 my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] overflow-y-auto">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-4 sm:p-8 border border-emerald-100 flex flex-col justify-between print:shadow-none print:border-none print:p-0 my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto">
             
             {/* Prominent Close/Keluar button at the top for alumni and admin */}
-            <div className="flex justify-between items-center mb-3 border-b border-gray-150 pb-2 print:hidden">
+            <div className="flex justify-between items-center mb-3 border-b border-gray-200 pb-2 print:hidden">
               <span className="text-xs font-black text-emerald-900 tracking-wider">PREVIEW RESMI KWITANSI</span>
               <button
                 type="button"
@@ -15846,7 +16059,7 @@ export default function AdminDashboard({
             </div>
 
             {/* Price section & Sign */}
-            <div className="mt-8 flex flex-col items-stretch gap-6 border-t border-dashed border-gray-250 pt-6">
+            <div className="mt-8 flex flex-col items-stretch gap-6 border-t border-dashed border-gray-300 pt-6">
               <div className="bg-emerald-50 border border-emerald-200 px-5 py-3 rounded-xl flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <span className="text-[10px] uppercase font-bold text-emerald-800 tracking-wider">Jumlah:</span>
@@ -15924,7 +16137,7 @@ export default function AdminDashboard({
             </div>
 
             {/* Quick Actions buttons */}
-            <div className="border-t border-gray-150 pt-4 mt-6 flex flex-wrap justify-end gap-2 print:hidden text-xs">
+            <div className="border-t border-gray-200 pt-4 mt-6 flex flex-wrap justify-end gap-2 print:hidden text-xs">
               <button
                 onClick={() => setReceiptBill(null)}
                 className="px-4 py-1.5 border border-gray-300 hover:bg-gray-100 rounded font-semibold cursor-pointer"
@@ -15950,6 +16163,7 @@ export default function AdminDashboard({
 
           </div>
         </div>
+        </ModalPortal>
       )}
           </ErrorBoundary>
         </motion.div>
@@ -15957,8 +16171,9 @@ export default function AdminDashboard({
 
       {/* MODAL: CETAK KARTU SANTRI AKTIF (ADMIN PERSPECTIVE APPROVED LANDSCAPE) */}
       {selectedStudentForCard && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0 animate-fade-in">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full border border-emerald-100 overflow-hidden flex flex-col justify-between print:shadow-none print:border-none my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] overflow-y-auto">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full border border-emerald-100 overflow-hidden flex flex-col justify-between print:shadow-none print:border-none my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto">
             
             <div className="p-4 bg-emerald-50 border-b border-emerald-100 print:hidden text-left text-xs">
               <div className="bg-emerald-100/60 border border-emerald-200 text-emerald-950 rounded-lg p-2.5 font-semibold">
@@ -16061,7 +16276,7 @@ export default function AdminDashboard({
                       <div className="grid grid-cols-12 gap-1 items-start leading-tight">
                         <span className="col-span-4 text-[7px] text-slate-600 font-extrabold uppercase tracking-wider">ALAMAT</span>
                         <span className="col-span-1 text-slate-400 text-center">:</span>
-                        <span className="col-span-7 font-bold text-slate-850 line-clamp-2 leading-none">{selectedStudentForCard.address || 'Jawa Tengah'}</span>
+                        <span className="col-span-7 font-bold text-slate-800 line-clamp-2 leading-none">{selectedStudentForCard.address || 'Jawa Tengah'}</span>
                       </div>
 
                       <div className="grid grid-cols-12 gap-1 items-start leading-tight">
@@ -16122,7 +16337,7 @@ export default function AdminDashboard({
               <button
                 type="button"
                 onClick={() => setSelectedStudentForCard(null)}
-                className="px-4 py-1.5 border border-gray-300 hover:bg-gray-150 rounded-lg text-xs font-semibold cursor-pointer"
+                className="px-4 py-1.5 border border-gray-300 hover:bg-gray-200 rounded-lg text-xs font-semibold cursor-pointer"
               >
                 Tutup
               </button>
@@ -16146,6 +16361,7 @@ export default function AdminDashboard({
 
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: CETAK BIODATA INDUK LENGKAP SANTRI (PORTRAIT OFFICIAL LETTER FORMAT) */}
@@ -16155,8 +16371,9 @@ export default function AdminDashboard({
           return new Date().toLocaleDateString('id-ID', { year: 'numeric', month: 'long', day: 'numeric' });
         };
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0 animate-fade-in">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-100 overflow-hidden flex flex-col justify-between print:shadow-none print:border-none my-auto mx-auto max-h-[88vh] sm:max-h-[90vh]">
+          <ModalPortal>
+          <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-100 overflow-hidden flex flex-col justify-between print:shadow-none print:border-none my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh]">
               
               <div className="p-4 bg-teal-50 border-b border-teal-100 print:hidden text-left text-xs flex justify-between items-center gap-4">
                 <div className="bg-teal-100/60 border border-teal-200 text-teal-950 rounded-lg p-2.5 font-semibold flex-1">
@@ -16209,7 +16426,7 @@ export default function AdminDashboard({
                     ) : null}
                     
                     <div className="text-center flex-1">
-                      <h3 className="text-[12px] font-bold text-slate-650 uppercase tracking-widest leading-none">{settings.namaYayasan || "YAYASAN AL-ASY'ARIYAH"}</h3>
+                      <h3 className="text-[12px] font-bold text-slate-600 uppercase tracking-widest leading-none">{settings.namaYayasan || "YAYASAN AL-ASY'ARIYAH"}</h3>
                       <h2 className="text-lg font-black text-slate-950 uppercase tracking-wide leading-tight mt-1">{settings.schoolName || "PONDOK PESANTREN AL-ASY'ARIYAH"}</h2>
                       <p className="text-[10px] text-slate-500 font-bold tracking-wider leading-none uppercase mt-0.5">{settings.tagline || "Mencetak Generasi Qur'ani, Berakhlakul Karimah, Unggul, dan Mandiri"}</p>
                       <p className="text-[9px] text-slate-600 font-medium leading-relaxed mt-1.5 border-t border-slate-100 pt-1">
@@ -16253,10 +16470,10 @@ export default function AdminDashboard({
                         <span className="col-span-8 font-mono font-semibold text-slate-800">: {s.kk || 'Belum Dilengkapi'}</span>
 
                         <span className="col-span-4 font-semibold text-slate-600">5. Jenis Kelamin</span>
-                        <span className="col-span-8 font-bold text-slate-850">: {s.gender || 'Laki-laki'}</span>
+                        <span className="col-span-8 font-bold text-slate-800">: {s.gender || 'Laki-laki'}</span>
 
                         <span className="col-span-4 font-semibold text-slate-600">6. Tempat & Tanggal Lahir</span>
-                        <span className="col-span-8 font-semibold text-slate-850">: {s.birthPlace ? `${s.birthPlace}, ${formatIndonesianDate(s.birthDate)}` : 'Belum Dilengkapi'}</span>
+                        <span className="col-span-8 font-semibold text-slate-800">: {s.birthPlace ? `${s.birthPlace}, ${formatIndonesianDate(s.birthDate)}` : 'Belum Dilengkapi'}</span>
 
                         <span className="col-span-4 font-semibold text-slate-600">7. Kamar Asrama</span>
                         <span className="col-span-8 font-extrabold text-emerald-900">: {s.kamar ? s.kamar : 'Belum Ditentukan'}</span>
@@ -16299,10 +16516,10 @@ export default function AdminDashboard({
                       </h3>
                       <div className="grid grid-cols-12 gap-y-1.5 items-start mb-2">
                         <span className="col-span-4 font-semibold text-slate-600">1. Pendidikan Diniyah (Madrasah)</span>
-                        <span className="col-span-8 font-bold text-teal-850">: {s.classMadrasah || s.classPagi || '-'}</span>
+                        <span className="col-span-8 font-bold text-teal-800">: {s.classMadrasah || s.classPagi || '-'}</span>
 
                         <span className="col-span-4 font-semibold text-slate-600">2. Sekolah Formal (Umum)</span>
-                        <span className="col-span-8 font-bold text-indigo-850">: {s.classFormal || s.classSore || '-'}</span>
+                        <span className="col-span-8 font-bold text-indigo-800">: {s.classFormal || s.classSore || '-'}</span>
                       </div>
                     </div>
 
@@ -16389,6 +16606,7 @@ export default function AdminDashboard({
 
             </div>
           </div>
+          </ModalPortal>
         );
       })()}
 
@@ -16404,8 +16622,9 @@ export default function AdminDashboard({
         const lastEducation = mapClassToLastEducation(selectedAlumniForCard);
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0 animate-fade-in">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-[620px] w-full border border-amber-100 max-h-[88vh] sm:max-h-[90vh] flex flex-col justify-between print:shadow-none print:border-none my-auto mx-auto overflow-y-auto scrollbar-thin">
+          <ModalPortal>
+          <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-[620px] w-full border border-amber-100 max-h-[88dvh] sm:max-h-[90dvh] flex flex-col justify-between print:shadow-none print:border-none my-auto mx-auto overflow-y-auto scrollbar-thin">
               
               <div className="p-2.5 bg-amber-50 border-b border-amber-100 print:hidden text-left">
                 <div className="text-[10px] text-amber-950 font-bold text-center">
@@ -16612,7 +16831,7 @@ export default function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => setSelectedAlumniForCard(null)}
-                  className="px-4 py-1.5 border border-gray-300 hover:bg-gray-150 rounded-lg text-xs font-semibold cursor-pointer"
+                  className="px-4 py-1.5 border border-gray-300 hover:bg-gray-200 rounded-lg text-xs font-semibold cursor-pointer"
                 >
                   Tutup
                 </button>
@@ -16648,7 +16867,7 @@ export default function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-4 py-1.5 bg-amber-850 hover:bg-amber-900 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  className="px-4 py-1.5 bg-amber-800 hover:bg-amber-900 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
                 >
                   <Printer className="h-3.5 w-3.5" /> Cetak Surat Alumni
                 </button>
@@ -16656,13 +16875,15 @@ export default function AdminDashboard({
 
             </div>
           </div>
+          </ModalPortal>
         );
       })()}
 
       {/* MODAL: CETAK SLIP PPDB RESMI */}
       {selectedPpdbForSlip && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-4 sm:p-8 border border-emerald-100 flex flex-col justify-between print:shadow-none print:border-none print:p-0 my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] overflow-y-auto">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto print:bg-white print:p-0">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-4 sm:p-8 border border-emerald-100 flex flex-col justify-between print:shadow-none print:border-none print:p-0 my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto">
             
             <PrintGuideAlert />
 
@@ -16789,7 +17010,7 @@ export default function AdminDashboard({
             </div>
 
             {/* Actions */}
-            <div className="border-t border-gray-150 pt-4 mt-6 flex flex-wrap justify-end gap-2 print:hidden text-xs">
+            <div className="border-t border-gray-200 pt-4 mt-6 flex flex-wrap justify-end gap-2 print:hidden text-xs">
               <button
                 type="button"
                 onClick={() => setSelectedPpdbForSlip(null)}
@@ -16839,14 +17060,16 @@ export default function AdminDashboard({
 
           </div>
         </div>
+        </ModalPortal>
       )}
 
 
 
       {/* MODAL: CONFIRMATION FOR PPDB ARRIVAL / VERIFICATION (STEP-BY-STEP) */}
       {ppdbConfirmData && (
-        <div className="fixed inset-0 z-[100] p-3 sm:p-4 bg-teal-950/75 backdrop-blur-sm flex justify-center items-center overflow-y-auto">
-          <div className={`bg-white rounded-2xl w-full ${ppdbConfirmStep === 2 ? 'max-w-5xl' : 'max-w-md'} my-auto mx-auto overflow-y-auto max-h-[88vh] sm:max-h-[90vh] shadow-2xl border border-emerald-100 p-4 sm:p-6 space-y-4 text-left animate-fade-in transition-all duration-300`}>
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen p-3 sm:p-4 bg-teal-950/75 backdrop-blur-sm flex justify-center items-center overflow-y-auto">
+          <div className={`bg-white rounded-2xl w-full ${ppdbConfirmStep === 2 ? 'max-w-5xl' : 'max-w-md'} my-auto mx-auto overflow-y-auto max-h-[88dvh] sm:max-h-[90dvh] shadow-2xl border border-emerald-100 p-4 sm:p-6 space-y-4 text-left transition-all duration-300`}>
             {/* Header / Steps Indicator */}
             <div className="flex justify-between items-center border-b border-gray-100 pb-3">
               <div>
@@ -16917,12 +17140,12 @@ export default function AdminDashboard({
                           </p>
                         </div>
 
-                        <div className="p-3 bg-amber-50/75 border border-amber-150 rounded-xl text-[10px] text-amber-800 font-semibold leading-normal">️ <strong>PEMBERITAHUAN:</strong> Kotak centang verifikasi hanya akan terbuka setelah Anda mengklik <strong>"Tinjau Berkas"</strong> di bawah ini untuk memicu pemuatan dokumen langsung di sebelah kanan.
+                        <div className="p-3 bg-amber-50/75 border border-amber-200 rounded-xl text-[10px] text-amber-800 font-semibold leading-normal"><strong>PEMBERITAHUAN:</strong> Kotak centang verifikasi hanya akan terbuka setelah Anda mengklik <strong>"Tinjau Berkas"</strong> di bawah ini untuk memicu pemuatan dokumen langsung di sebelah kanan.
                         </div>
 
                         <div className="space-y-3">
                           {/* KK */}
-                          <div className={`p-3 rounded-xl border transition-all ${step2ActiveTab === 'kk' ? 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/20' : 'bg-slate-50 border-slate-150 hover:bg-slate-100/60'}`}>
+                          <div className={`p-3 rounded-xl border transition-all ${step2ActiveTab === 'kk' ? 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100/60'}`}>
                             <div className="flex items-center justify-between">
                               <span className="text-[10.5px] font-extrabold text-slate-800 flex items-center gap-1.5 truncate max-w-[150px]">
                                 KK_{activeReg.fullName.replace(/\s+/g, '_')}.pdf
@@ -16938,10 +17161,10 @@ export default function AdminDashboard({
                                 }}
                                 className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
                                   step2ActiveTab === 'kk'
-                                    ? 'bg-emerald-800 text-white border border-emerald-850'
+                                    ? 'bg-emerald-800 text-white border border-emerald-800'
                                     : 'bg-white text-emerald-800 border border-emerald-200 hover:bg-emerald-50'
                                 }`}
-                              >️ {step2ActiveTab === 'kk' ? 'Sedang Ditinjau' : 'Tinjau Berkas KK'}
+                              >{step2ActiveTab === 'kk' ? 'Sedang Ditinjau' : 'Tinjau Berkas KK'}
                               </button>
                             </div>
                             <label className={`flex items-center gap-2 p-1.5 mt-1.5 bg-white rounded-lg border transition ${
@@ -16959,7 +17182,7 @@ export default function AdminDashboard({
                           </div>
 
                           {/* Akta */}
-                          <div className={`p-3 rounded-xl border transition-all ${step2ActiveTab === 'akta' ? 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/20' : 'bg-slate-50 border-slate-150 hover:bg-slate-100/60'}`}>
+                          <div className={`p-3 rounded-xl border transition-all ${step2ActiveTab === 'akta' ? 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100/60'}`}>
                             <div className="flex items-center justify-between">
                               <span className="text-[10.5px] font-extrabold text-slate-800 flex items-center gap-1.5 truncate max-w-[150px]">
                                 Akta_{activeReg.fullName.replace(/\s+/g, '_')}.jpg
@@ -16975,10 +17198,10 @@ export default function AdminDashboard({
                                 }}
                                 className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
                                   step2ActiveTab === 'akta'
-                                    ? 'bg-emerald-800 text-white border border-emerald-850'
+                                    ? 'bg-emerald-800 text-white border border-emerald-800'
                                     : 'bg-white text-emerald-800 border border-emerald-200 hover:bg-emerald-50'
                                 }`}
-                              >️ {step2ActiveTab === 'akta' ? 'Sedang Ditinjau' : 'Tinjau Berkas Akta'}
+                              >{step2ActiveTab === 'akta' ? 'Sedang Ditinjau' : 'Tinjau Berkas Akta'}
                               </button>
                             </div>
                             <label className={`flex items-center gap-2 p-1.5 mt-1.5 bg-white rounded-lg border transition ${
@@ -16996,7 +17219,7 @@ export default function AdminDashboard({
                           </div>
 
                           {/* Ijazah */}
-                          <div className={`p-3 rounded-xl border transition-all ${step2ActiveTab === 'ijazah' ? 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/20' : 'bg-slate-50 border-slate-150 hover:bg-slate-100/60'}`}>
+                          <div className={`p-3 rounded-xl border transition-all ${step2ActiveTab === 'ijazah' ? 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100/60'}`}>
                             <div className="flex items-center justify-between">
                               <span className="text-[10.5px] font-extrabold text-slate-800 flex items-center gap-1.5 truncate max-w-[150px]">
                                 Ijazah_{activeReg.fullName.replace(/\s+/g, '_')}.pdf
@@ -17012,10 +17235,10 @@ export default function AdminDashboard({
                                 }}
                                 className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
                                   step2ActiveTab === 'ijazah'
-                                    ? 'bg-emerald-800 text-white border border-emerald-850'
+                                    ? 'bg-emerald-800 text-white border border-emerald-800'
                                     : 'bg-white text-emerald-800 border border-emerald-200 hover:bg-emerald-50'
                                 }`}
-                              >️ {step2ActiveTab === 'ijazah' ? 'Sedang Ditinjau' : 'Tinjau Berkas Ijazah'}
+                              >{step2ActiveTab === 'ijazah' ? 'Sedang Ditinjau' : 'Tinjau Berkas Ijazah'}
                               </button>
                             </div>
                             <label className={`flex items-center gap-2 p-1.5 mt-1.5 bg-white rounded-lg border transition ${
@@ -17044,12 +17267,12 @@ export default function AdminDashboard({
                       {/* KK (KARTU KELUARGA) */}
                       {step2ActiveTab === 'kk' && (
                         <div className="w-full bg-[#f0f9ff] text-[#0f172a] border-2 border-dashed border-sky-400 p-5 rounded-xl shadow-xs text-[9px] space-y-3 relative overflow-hidden">
-                          <div className="absolute top-0 right-0 p-2 font-mono font-bold text-sky-850/10 text-6xl pointer-events-none select-none">
+                          <div className="absolute top-0 right-0 p-2 font-mono font-bold text-sky-800/10 text-6xl pointer-events-none select-none">
                             KK
                           </div>
                           <div className="text-center space-y-0.5 pb-2 border-b border-sky-300">
                             <h2 className="text-xs font-black tracking-widest text-sky-900 uppercase">KARTU KELUARGA</h2>
-                            <p className="font-mono text-[10px] font-bold text-sky-850">No. {activeReg.kk || '3318110908120004'}</p>
+                            <p className="font-mono text-[10px] font-bold text-sky-800">No. {activeReg.kk || '3318110908120004'}</p>
                           </div>
                           
                           <div className="grid grid-cols-2 gap-2 text-[9px]">
@@ -17088,25 +17311,25 @@ export default function AdminDashboard({
                                   <td className="p-1 border-r border-sky-300 font-mono">3318111210740003</td>
                                   <td className="p-1 font-bold text-sky-800">Istri</td>
                                 </tr>
-                                <tr className="bg-sky-55/30">
+                                <tr className="bg-sky-50/40">
                                   <td className="p-1 border-r border-sky-300 text-center font-bold">3</td>
                                   <td className="p-1 border-r border-sky-300 font-black uppercase text-emerald-900">{activeReg.fullName}</td>
-                                  <td className="p-1 border-r border-sky-300 font-mono font-bold text-emerald-850">{activeReg.nik || '3318112506120005'}</td>
-                                  <td className="p-1 font-bold text-emerald-850">Anak Kandung</td>
+                                  <td className="p-1 border-r border-sky-300 font-mono font-bold text-emerald-800">{activeReg.nik || '3318112506120005'}</td>
+                                  <td className="p-1 font-bold text-emerald-800">Anak Kandung</td>
                                 </tr>
                               </tbody>
                             </table>
                           </div>
 
-                          <div className="flex justify-between items-end pt-2 text-[8px] font-semibold text-sky-850">
+                          <div className="flex justify-between items-end pt-2 text-[8px] font-semibold text-sky-800">
                             <div className="text-center space-y-4">
                               <span>Kepala Keluarga,</span>
-                              <p className="border-t border-sky-450 pt-0.5 uppercase font-black">{activeReg.fatherName || 'SUDIRMAN'}</p>
+                              <p className="border-t border-sky-400 pt-0.5 uppercase font-black">{activeReg.fatherName || 'SUDIRMAN'}</p>
                             </div>
                             <div className="text-center space-y-3">
                               <span>Diterbitkan Oleh Dinas DUKCAPIL,</span>
-                              <div className="h-6 w-14 mx-auto bg-sky-200/40 rounded flex items-center justify-center font-bold text-[6.5px] text-sky-850 border border-sky-300/60 uppercase">Cap Resmi Basah</div>
-                              <p className="border-t border-sky-450 pt-0.5 font-black">DINAS DUKCAPIL</p>
+                              <div className="h-6 w-14 mx-auto bg-sky-200/40 rounded flex items-center justify-center font-bold text-[6.5px] text-sky-800 border border-sky-300/60 uppercase">Cap Resmi Basah</div>
+                              <p className="border-t border-sky-400 pt-0.5 font-black">DINAS DUKCAPIL</p>
                             </div>
                           </div>
                         </div>
@@ -17221,7 +17444,7 @@ export default function AdminDashboard({
                     <button
                       type="button"
                       onClick={() => setPpdbConfirmStep(1)}
-                      className="w-full sm:w-1/3 py-2.5 bg-slate-150 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer text-center"
+                      className="w-full sm:w-1/3 py-2.5 bg-slate-200 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer text-center"
                     >
                       ⬅ Kembali ke Langkah 1
                     </button>
@@ -17280,7 +17503,7 @@ export default function AdminDashboard({
                     </p>
                   </div>
 
-                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-150 space-y-3 font-sans text-xs">
+                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 font-sans text-xs">
                     <div className="flex justify-between pb-2 border-b border-dashed border-slate-200">
                       <span className="text-slate-500 font-medium">Metode Syahriyah:</span>
                       <span className="font-bold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full text-[10px]">
@@ -17371,7 +17594,7 @@ export default function AdminDashboard({
                       <button
                         type="button"
                         onClick={() => setPpdbStudentPhoto("")}
-                        className="text-[10px] text-red-650 hover:underline font-bold"
+                        className="text-[10px] text-red-600 hover:underline font-bold"
                       >
                         Hapus & Ganti Foto
                       </button>
@@ -17403,7 +17626,7 @@ export default function AdminDashboard({
                   )}
                 </div>
 
-                <div className="p-2 bg-amber-50 border border-amber-100 rounded-lg text-[10px] text-amber-800 leading-normal font-semibold">️ MENYETUJUI AKAN: Membuat NIS 4-angka otomatis, mengarsipkan berkas PPDB, dan memicu tagihan biaya pendaftaran, biaya lain-lain, dan iuran syahriyah.
+                <div className="p-2 bg-amber-50 border border-amber-100 rounded-lg text-[10px] text-amber-800 leading-normal font-semibold">MENYETUJUI AKAN: Membuat NIS 4-angka otomatis, mengarsipkan berkas PPDB, dan memicu tagihan biaya pendaftaran, biaya lain-lain, dan iuran syahriyah.
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 pt-1 text-xs font-semibold">
@@ -17417,7 +17640,7 @@ export default function AdminDashboard({
                   <button
                     type="button"
                     onClick={() => executePpdbAccept(ppdbConfirmData.id)}
-                    className="w-full py-2.5 bg-gradient-to-r from-emerald-850 to-teal-900 hover:from-emerald-800 hover:to-teal-850 text-white font-extrabold rounded-xl text-xs transition shadow cursor-pointer text-center"
+                    className="w-full py-2.5 bg-gradient-to-r from-emerald-800 to-teal-900 hover:from-emerald-800 hover:to-teal-800 text-white font-extrabold rounded-xl text-xs transition shadow cursor-pointer text-center"
                   >
                     Terima Santri & Cetak NIS </button>
                 </div>
@@ -17425,20 +17648,22 @@ export default function AdminDashboard({
             )}
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Custom Confirmation Modal (Iframe safe & high z-index) */}
       {confirmDialog && confirmDialog.isOpen && (
+        <ModalPortal>
         <div 
           onClick={() => setConfirmDialog(null)}
-          className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm font-sans overflow-y-auto"
+          className="fixed inset-0 z-[9999] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm font-sans overflow-y-auto"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full border border-slate-150 text-left space-y-4 animate-fade-in my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full border border-slate-200 text-left space-y-4 my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center gap-3 text-red-600">
-              <span className="text-2xl">⚠️</span>
+              <AlertTriangle className="h-6 w-6 shrink-0" />
               <h3 className="font-extrabold text-slate-900 text-sm uppercase tracking-wide">{confirmDialog.title}</h3>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed font-semibold">
@@ -17474,12 +17699,14 @@ export default function AdminDashboard({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* High-Fidelity Indonesian Official Document Verification Viewer */}
       {activePreviewDoc && (
-        <div className="fixed inset-0 z-[150] flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm font-sans animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 flex flex-col max-h-[88vh] sm:max-h-[90vh] overflow-hidden text-left my-auto mx-auto">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9995] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm font-sans overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 flex flex-col max-h-[88dvh] sm:max-h-[90dvh] overflow-hidden text-left my-auto mx-auto">
             
             {/* Modal Header */}
             <div className="p-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0">
@@ -17546,7 +17773,7 @@ export default function AdminDashboard({
                           <td className="p-1 border-r border-sky-300 font-mono">3318111210740003</td>
                           <td className="p-1 font-bold text-sky-800">Istri</td>
                         </tr>
-                        <tr className="bg-sky-55/30">
+                        <tr className="bg-sky-50/40">
                           <td className="p-1 border-r border-sky-300 text-center font-bold">3</td>
                           <td className="p-1 border-r border-sky-300 font-black uppercase text-emerald-900">{activePreviewDoc.applicant.fullName}</td>
                           <td className="p-1 border-r border-sky-300 font-mono font-bold text-emerald-800">{activePreviewDoc.applicant.nik || '3318112506120005'}</td>
@@ -17556,14 +17783,14 @@ export default function AdminDashboard({
                     </table>
                   </div>
 
-                  <div className="flex justify-between items-end pt-3 text-[8.5px] font-semibold text-sky-850">
+                  <div className="flex justify-between items-end pt-3 text-[8.5px] font-semibold text-sky-800">
                     <div className="text-center space-y-6">
                       <span>Kepala Keluarga,</span>
                       <p className="border-t border-sky-400 pt-1 uppercase font-black">{activePreviewDoc.applicant.fatherName || 'SUDIRMAN'}</p>
                     </div>
                     <div className="text-center space-y-5">
                       <span>Diterbitkan Oleh Dinas KEPENDUDUKAN & PENCATATAN SIPIL,</span>
-                      <div className="h-8 w-16 mx-auto bg-sky-200/40 rounded flex items-center justify-center font-bold text-[7px] text-sky-850 border border-sky-300/60 uppercase">Cap Resmi Basah</div>
+                      <div className="h-8 w-16 mx-auto bg-sky-200/40 rounded flex items-center justify-center font-bold text-[7px] text-sky-800 border border-sky-300/60 uppercase">Cap Resmi Basah</div>
                       <p className="border-t border-sky-400 pt-1 font-black">DINAS DUKCAPIL</p>
                     </div>
                   </div>
@@ -17639,23 +17866,23 @@ export default function AdminDashboard({
                   </p>
 
                   <div className="space-y-2 px-2 text-[10px] leading-relaxed">
-                    <div className="flex border-b border-dashed border-emerald-250 pb-0.5">
+                    <div className="flex border-b border-dashed border-emerald-300 pb-0.5">
                       <span className="w-24 text-emerald-950 font-bold shrink-0">Nama Lengkap:</span>
                       <span className="font-black text-emerald-900 uppercase">{activePreviewDoc.applicant.fullName}</span>
                     </div>
-                    <div className="flex border-b border-dashed border-emerald-250 pb-0.5">
+                    <div className="flex border-b border-dashed border-emerald-300 pb-0.5">
                       <span className="w-24 text-emerald-950 font-bold shrink-0">Tempat/Tgl Lahir:</span>
                       <span className="font-bold uppercase">{activePreviewDoc.applicant.birthPlace || 'Semarang'}, {activePreviewDoc.applicant.birthDate || '25 Juni 2012'}</span>
                     </div>
-                    <div className="flex border-b border-dashed border-emerald-250 pb-0.5">
+                    <div className="flex border-b border-dashed border-emerald-300 pb-0.5">
                       <span className="w-24 text-emerald-950 font-bold shrink-0">Orang Tua / Wali:</span>
                       <span className="font-bold uppercase">{activePreviewDoc.applicant.parentName}</span>
                     </div>
-                    <div className="flex border-b border-dashed border-emerald-250 pb-0.5">
+                    <div className="flex border-b border-dashed border-emerald-300 pb-0.5">
                       <span className="w-24 text-emerald-950 font-bold shrink-0">Asal Madrasah:</span>
                       <span className="font-bold uppercase">{activePreviewDoc.applicant.previousSchool || 'SD NEGERI 1 PURWOSARI'}</span>
                     </div>
-                    <p className="text-center text-[9px] text-slate-750 font-semibold leading-normal pt-1">
+                    <p className="text-center text-[9px] text-slate-700 font-semibold leading-normal pt-1">
                       LULUS dari satuan pendidikan setelah memenuhi semua persyaratan kelulusan akademik.
                     </p>
                   </div>
@@ -17710,6 +17937,7 @@ export default function AdminDashboard({
 
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* HIDDEN PRINTABLE STUDENT DATABASE */}
@@ -17788,12 +18016,13 @@ export default function AdminDashboard({
 
       {/* MODAL: PRINTER PREVIEW FOR SECURITY LOG (PERIZINAN) */}
       {printSecurityLog && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl border border-slate-200 relative animate-fade-in my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] flex flex-col">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl border border-slate-200 relative my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh] flex flex-col">
             {/* Header Sticky Bar */}
             <div className="p-4 bg-emerald-900 text-white flex justify-between items-center shrink-0">
               <div className="flex items-center gap-2">
-                <span className="text-xl">️</span>
+                <Printer className="h-5 w-5 text-emerald-200" />
                 <div>
                   <h3 className="text-sm font-extrabold uppercase tracking-wider">Preview & Cetak Surat Izin</h3>
                   <p className="text-[10px] text-emerald-100 font-mono">ID: {printSecurityLog.id}</p>
@@ -17850,7 +18079,7 @@ export default function AdminDashboard({
               {/* Printable Area Wrapper */}
               <div 
                 id={`print-sec-log-area-${printSecurityLog.id}`} 
-                className="bg-white p-10 shadow-sm rounded-2xl max-w-2xl mx-auto border border-gray-150 relative text-slate-900"
+                className="bg-white p-10 shadow-sm rounded-2xl max-w-2xl mx-auto border border-gray-200 relative text-slate-900"
                 style={{ fontFamily: 'Times New Roman, Times, serif', minHeight: '297mm' }}
                 contentEditable={false}
                 suppressContentEditableWarning={true}
@@ -18020,16 +18249,18 @@ export default function AdminDashboard({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: PRINTER PREVIEW FOR DISCIPLINE LOG (TAKZIR) */}
       {printDisciplineLog && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl border border-slate-200 relative animate-fade-in my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] flex flex-col">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl border border-slate-200 relative my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh] flex flex-col">
             {/* Header Sticky Bar */}
             <div className="p-4 bg-indigo-900 text-white flex justify-between items-center shrink-0">
               <div className="flex items-center gap-2">
-                <span className="text-xl">️</span>
+                <Printer className="h-5 w-5 text-indigo-200" />
                 <div>
                   <h3 className="text-sm font-extrabold uppercase tracking-wider">Preview & Cetak Surat Takzir</h3>
                   <p className="text-[10px] text-indigo-100 font-mono">ID: {printDisciplineLog.id}</p>
@@ -18086,7 +18317,7 @@ export default function AdminDashboard({
               {/* Printable Area Wrapper */}
               <div 
                 id={`print-disc-log-area-${printDisciplineLog.id}`} 
-                className="bg-white p-10 shadow-sm rounded-2xl max-w-2xl mx-auto border border-gray-150 relative text-slate-900"
+                className="bg-white p-10 shadow-sm rounded-2xl max-w-2xl mx-auto border border-gray-200 relative text-slate-900"
                 style={{ fontFamily: 'Times New Roman, Times, serif', minHeight: '297mm' }}
                 contentEditable={false}
                 suppressContentEditableWarning={true}
@@ -18215,12 +18446,14 @@ export default function AdminDashboard({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: PRINTER PREVIEW FOR HEALTH LOG (MEDIS) */}
       {printHealthLog && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl border border-slate-200 relative animate-fade-in my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] flex flex-col">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl border border-slate-200 relative my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh] flex flex-col">
             {/* Header Sticky Bar */}
             <div className="p-4 bg-rose-900 text-white flex justify-between items-center shrink-0">
               <div className="flex items-center gap-2">
@@ -18281,7 +18514,7 @@ export default function AdminDashboard({
               {/* Printable Area Wrapper */}
               <div 
                 id={`print-health-log-area-${printHealthLog.id}`} 
-                className="bg-white p-10 shadow-sm rounded-2xl max-w-2xl mx-auto border border-gray-150 relative text-slate-900"
+                className="bg-white p-10 shadow-sm rounded-2xl max-w-2xl mx-auto border border-gray-200 relative text-slate-900"
                 style={{ fontFamily: 'Times New Roman, Times, serif', minHeight: '297mm' }}
                 contentEditable={false}
                 suppressContentEditableWarning={true}
@@ -18414,6 +18647,7 @@ export default function AdminDashboard({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* MODAL: DETAIL TAGIHAN & LOG RIWAYAT VERIFIKASI AI */}
@@ -18429,8 +18663,9 @@ export default function AdminDashboard({
         const dest = getDestInfo(b.paymentMethod);
 
         return (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
-            <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-4xl overflow-hidden shadow-2xl border border-slate-200 relative animate-fade-in my-auto mx-auto max-h-[88vh] sm:max-h-[90vh] flex flex-col font-sans">
+          <ModalPortal>
+          <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
+            <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-4xl overflow-hidden shadow-2xl border border-slate-200 relative my-auto mx-auto max-h-[88dvh] sm:max-h-[90dvh] flex flex-col font-sans">
               
               {/* Header */}
               <div className="p-5 bg-teal-900 text-white flex justify-between items-center shrink-0">
@@ -18460,7 +18695,7 @@ export default function AdminDashboard({
                   <div className="lg:col-span-7 space-y-5">
                     
                     {/* Bill Info Card */}
-                    <div className="bg-slate-50 border border-slate-150 rounded-2xl p-4 space-y-3">
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
                       <div className="flex justify-between items-start gap-2">
                         <div>
                           <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider font-mono">Nama Santri</span>
@@ -18510,7 +18745,7 @@ export default function AdminDashboard({
 
                       <div className="space-y-2">
                         <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider font-mono block">Rekening Tujuan Pesantren (Resmi)</span>
-                        <div className="bg-white p-2.5 rounded-lg border border-slate-150 flex items-center justify-between">
+                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 flex items-center justify-between">
                           <div>
                             <p className="font-extrabold text-slate-800">{dest.bank}</p>
                             <p className="font-mono text-slate-500 font-bold text-[10px]">{dest.account}</p>
@@ -18548,7 +18783,7 @@ export default function AdminDashboard({
                                 <span className="font-black text-slate-900 text-[11px]">{log.uploadedBy}</span>
                                 <span className="text-[9px] text-slate-400 font-mono font-bold">{log.verifiedAt || log.uploadedAt}</span>
                               </div>
-                              <p className="text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-150/80 whitespace-pre-wrap font-mono text-[10px] leading-relaxed max-h-[100px] overflow-y-auto">
+                              <p className="text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-200/80 whitespace-pre-wrap font-mono text-[10px] leading-relaxed max-h-[100px] overflow-y-auto">
                                 {log.aiResult}
                               </p>
                             </div>
@@ -18570,7 +18805,7 @@ export default function AdminDashboard({
                     {b.paymentProofUrl ? (
                       <div className="space-y-4 flex-1 flex flex-col">
                         {/* Image Preview Container */}
-                        <div className="relative border border-slate-150 rounded-2xl overflow-hidden bg-slate-100 flex items-center justify-center p-2 group max-h-[200px]">
+                        <div className="relative border border-slate-200 rounded-2xl overflow-hidden bg-slate-100 flex items-center justify-center p-2 group max-h-[200px]">
                           <img 
                             src={b.paymentProofUrl} 
                             alt={`Bukti Transfer ${b.studentName}`} 
@@ -18587,7 +18822,7 @@ export default function AdminDashboard({
                         </div>
 
                         {/* AI Status Panel */}
-                        <div className="bg-gradient-to-br from-violet-50 to-indigo-50/50 p-4 border border-violet-150 rounded-2xl space-y-3 flex-1">
+                        <div className="bg-gradient-to-br from-violet-50 to-indigo-50/50 p-4 border border-violet-200 rounded-2xl space-y-3 flex-1">
                           <div className="flex justify-between items-center flex-wrap gap-1.5">
                             <span className="text-violet-950 font-black text-[11px] flex items-center gap-1">
                               <Sparkles className="h-3 w-3 animate-pulse text-violet-600 shrink-0" />
@@ -18610,7 +18845,7 @@ export default function AdminDashboard({
                               <span className="font-bold text-[10px] tracking-wide uppercase animate-pulse">Sedang Memproses Gambar...</span>
                             </div>
                           ) : aiOutput[b.id] ? (
-                            <div className="text-[10px] text-slate-800 bg-white/95 p-3 rounded-xl border border-violet-150 leading-relaxed max-h-[180px] overflow-y-auto whitespace-pre-wrap font-mono">
+                            <div className="text-[10px] text-slate-800 bg-white/95 p-3 rounded-xl border border-violet-200 leading-relaxed max-h-[180px] overflow-y-auto whitespace-pre-wrap font-mono">
                               {aiOutput[b.id]}
                             </div>
                           ) : (
@@ -18705,13 +18940,15 @@ export default function AdminDashboard({
 
             </div>
           </div>
+          </ModalPortal>
         );
       })()}
 
       {/* MODAL EDIT DATA TAGIHAN PEMBAYARAN */}
       {editingBill && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 overflow-hidden text-slate-800 text-xs my-auto mx-auto flex flex-col max-h-[88vh] sm:max-h-[90vh]">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 overflow-hidden text-slate-800 text-xs my-auto mx-auto flex flex-col max-h-[88dvh] sm:max-h-[90dvh]">
             <div className="bg-gradient-to-r from-emerald-800 to-teal-900 p-4 text-white flex justify-between items-center">
               <div>
                 <h3 className="font-extrabold text-sm uppercase tracking-wider flex items-center gap-1.5">
@@ -18767,7 +19004,7 @@ export default function AdminDashboard({
                   type="text"
                   value={editingBill.studentName}
                   onChange={(e) => setEditingBill({ ...editingBill, studentName: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-250 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-bold text-slate-900"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-bold text-slate-900"
                   required
                 />
               </div>
@@ -18778,7 +19015,7 @@ export default function AdminDashboard({
                   type="text"
                   value={editingBill.title}
                   onChange={(e) => setEditingBill({ ...editingBill, title: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-250 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-semibold"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-semibold"
                   required
                 />
               </div>
@@ -18791,7 +19028,7 @@ export default function AdminDashboard({
                     min={0}
                     value={editingBill.amount}
                     onChange={(e) => setEditingBill({ ...editingBill, amount: parseInt(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-slate-250 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-mono font-extrabold text-emerald-800 text-sm"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-mono font-extrabold text-emerald-800 text-sm"
                     required
                   />
                   {(() => {
@@ -18814,7 +19051,7 @@ export default function AdminDashboard({
                   <select
                     value={editingBill.category || 'Syahriyah'}
                     onChange={(e) => setEditingBill({ ...editingBill, category: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-250 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-semibold bg-white"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-semibold bg-white"
                   >
                     <option value="Syahriyah">Syahriyah / Bulanan</option>
                     <option value="Pendaftaran">Pendaftaran Santri Baru</option>
@@ -18833,7 +19070,7 @@ export default function AdminDashboard({
                   <select
                     value={editingBill.status}
                     onChange={(e) => setEditingBill({ ...editingBill, status: e.target.value as any })}
-                    className="w-full px-3 py-2 border border-slate-250 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-extrabold bg-white text-slate-800"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-extrabold bg-white text-slate-800"
                   >
                     <option value="Belum Lunas">Belum Lunas</option>
                     <option value="Konfirmasi Pembayaran">Konfirmasi Pembayaran (Periksa)</option>
@@ -18847,7 +19084,7 @@ export default function AdminDashboard({
                     type="date"
                     value={editingBill.dueDate}
                     onChange={(e) => setEditingBill({ ...editingBill, dueDate: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-250 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-mono"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-mono"
                   />
                 </div>
               </div>
@@ -18858,7 +19095,7 @@ export default function AdminDashboard({
                   type="date"
                   value={editingBill.paymentDate || ''}
                   onChange={(e) => setEditingBill({ ...editingBill, paymentDate: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-250 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-mono"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-700 focus:outline-none font-mono"
                 />
               </div>
 
@@ -18880,13 +19117,15 @@ export default function AdminDashboard({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* MODAL PREVIEW QRIS RESMI BERLOGO PONDOK (UNTUK ADMIN) */}
       {previewQrisRekening && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-4 bg-emerald-950/80 backdrop-blur-sm animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-sm w-full border border-emerald-100 overflow-hidden shadow-2xl text-slate-800 text-xs my-auto mx-auto flex flex-col max-h-[90vh] overflow-y-auto">
-            <div className="bg-gradient-to-r from-emerald-850 to-teal-950 p-4 text-white flex justify-between items-center">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/80 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-sm w-full border border-emerald-100 overflow-hidden shadow-2xl text-slate-800 text-xs my-auto mx-auto flex flex-col max-h-[88dvh] overflow-y-auto">
+            <div className="bg-gradient-to-r from-emerald-800 to-teal-950 p-4 text-white flex justify-between items-center">
               <div>
                 <h3 className="font-extrabold text-sm uppercase tracking-wider flex items-center gap-1.5 text-amber-300">
                   <QrCode className="h-4 w-4" />
@@ -18962,10 +19201,12 @@ export default function AdminDashboard({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
       {editingEventId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 overflow-hidden text-slate-800 text-xs my-auto mx-auto flex flex-col max-h-[88vh] sm:max-h-[90vh]">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 overflow-hidden text-slate-800 text-xs my-auto mx-auto flex flex-col max-h-[88dvh] sm:max-h-[90dvh]">
             <div className="bg-gradient-to-r from-emerald-800 to-teal-900 p-4 text-white flex justify-between items-center shrink-0">
               <div>
                 <h3 className="font-extrabold text-sm uppercase tracking-wider flex items-center gap-1.5">
@@ -19086,12 +19327,14 @@ export default function AdminDashboard({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* MODAL EDIT REKENING / KANAL PEMBAYARAN */}
       {editingBankAccount && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm animate-fade-in overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 overflow-hidden text-slate-800 text-xs my-auto mx-auto flex flex-col max-h-[88vh] sm:max-h-[90vh]">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/75 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-emerald-100 overflow-hidden text-slate-800 text-xs my-auto mx-auto flex flex-col max-h-[88dvh] sm:max-h-[90dvh]">
             <div className="bg-gradient-to-r from-emerald-800 to-teal-900 p-4 text-white flex justify-between items-center shrink-0">
               <div>
                 <h3 className="font-extrabold text-sm uppercase tracking-wider flex items-center gap-1.5">
@@ -19183,6 +19426,7 @@ export default function AdminDashboard({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* PRINTABLE TEMPLATE: LAPORAN BULANAN PENDAFTAR PCSB */}
@@ -19374,8 +19618,9 @@ export default function AdminDashboard({
 
       {/* Staff Credential Notification Modal */}
       {staffCredentialNotification && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 animate-fadeIn overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-emerald-100 transform transition-all my-auto mx-auto max-h-[90vh] flex flex-col">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-emerald-100 transform transition-all my-auto mx-auto max-h-[88dvh] flex flex-col">
             <div className="bg-gradient-to-r from-emerald-800 to-teal-950 p-4 text-white flex justify-between items-center">
               <div className="flex items-center gap-2">
                 
@@ -19459,6 +19704,7 @@ export default function AdminDashboard({
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
     </div>

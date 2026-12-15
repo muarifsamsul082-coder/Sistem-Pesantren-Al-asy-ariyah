@@ -251,6 +251,8 @@ export interface PortalSettings {
   phone: string;
   email: string;
   logoUrl?: string;
+  heroImageUrl?: string;
+  profileVideoUrl?: string;
   accentColor: string;
   stempelPesantrenUrl?: string;
   namaPengurus?: string;
