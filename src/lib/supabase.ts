@@ -2530,7 +2530,7 @@ export async function syncPpdbWithSupabase(ppdbList: PCSBRegistration[]): Promis
   }
 
   try {
-    const { data, error } = await client.from('ppdb').select('*').order('registration_date', { ascending: false });
+    const { data, error } = await client.from('ppdb').select('*').order('registration_date', { ascending: true });
     if (error) {
       console.warn('Error fetching PPDB from Supabase:', error);
       return cleanLocal;
@@ -2570,7 +2570,7 @@ export async function syncPpdbWithSupabase(ppdbList: PCSBRegistration[]): Promis
       const missingInRemote = cleanLocal.filter(l => !data.some((r: any) => r.id === l.id));
       if (missingInRemote.length > 0 && isLocalDataRecentlyChanged('ppdb', 15000)) {
         await pushAllPpdbToSupabase(missingInRemote);
-        return [...missingInRemote, ...remoteMapped];
+        return [...remoteMapped, ...missingInRemote];
       }
       return remoteMapped;
     } else if (cleanLocal.length > 0 && isLocalDataRecentlyChanged('ppdb', 15000)) {
@@ -2942,6 +2942,7 @@ export function formatSettingsToSupabasePayload(s: PortalSettings) {
 
 export async function syncSettingsWithSupabase(currentSettings: PortalSettings): Promise<PortalSettings> {
   let workingSettings = currentSettings;
+  let hasAuthoritativeServerSettings = false;
 
   // 1. Try to fetch from /api/settings first (server storage across all devices)
   try {
@@ -2950,6 +2951,7 @@ export async function syncSettingsWithSupabase(currentSettings: PortalSettings):
       const json = await res.json();
       if (json && json.success && json.settings) {
         workingSettings = { ...workingSettings, ...json.settings };
+        hasAuthoritativeServerSettings = Boolean(json.settings.updatedAt);
       }
     }
   } catch (e) {
@@ -2958,7 +2960,7 @@ export async function syncSettingsWithSupabase(currentSettings: PortalSettings):
 
   const client = getSupabaseClient();
   if (!client) return workingSettings;
-  if (isLocalDataRecentlyChanged('settings')) {
+  if (isLocalDataRecentlyChanged('settings', 20000)) {
     pushSettingsToSupabase(workingSettings).catch(e => console.error('Auto-push recent settings error:', e));
     return workingSettings;
   }
@@ -2975,6 +2977,20 @@ export async function syncSettingsWithSupabase(currentSettings: PortalSettings):
       const remotePpdbOpen = typeof data.ppdb_open === 'boolean' 
         ? data.ppdb_open 
         : workingSettings.ppdbOpen;
+
+      const todayStr = new Date().toISOString().split('T')[0];
+      const serverEndClean = workingSettings.ppdbEndDate ? String(workingSettings.ppdbEndDate).trim().split('T')[0] : '';
+      const serverIsClosedOrExpired = workingSettings.ppdbOpen === false || (Boolean(serverEndClean) && todayStr > serverEndClean);
+
+      const effectivePpdbOpen = hasAuthoritativeServerSettings || serverIsClosedOrExpired
+        ? workingSettings.ppdbOpen
+        : remotePpdbOpen;
+      const effectiveStartDate = hasAuthoritativeServerSettings
+        ? (workingSettings.ppdbStartDate || '')
+        : (remoteStartDate || '');
+      const effectiveEndDate = hasAuthoritativeServerSettings
+        ? (workingSettings.ppdbEndDate || '')
+        : (remoteEndDate || '');
 
       const merged: PortalSettings = {
         ...workingSettings,
@@ -3033,9 +3049,9 @@ export async function syncSettingsWithSupabase(currentSettings: PortalSettings):
         availableMadrasahClasses: (Array.isArray(data.available_madrasah_classes) && data.available_madrasah_classes.length > 0)
           ? data.available_madrasah_classes
           : workingSettings.availableMadrasahClasses,
-        ppdbOpen: remotePpdbOpen,
-        ppdbStartDate: remoteStartDate || '',
-        ppdbEndDate: remoteEndDate || '',
+        ppdbOpen: effectivePpdbOpen,
+        ppdbStartDate: effectiveStartDate,
+        ppdbEndDate: effectiveEndDate,
         pesantrenBankName: data.pesantren_bank_name || workingSettings.pesantrenBankName,
         pesantrenBankAccountNumber: data.pesantren_bank_account_number || workingSettings.pesantrenBankAccountNumber,
         pesantrenBankAccountName: data.pesantren_bank_account_name || workingSettings.pesantrenBankAccountName,
@@ -3053,12 +3069,13 @@ export async function syncSettingsWithSupabase(currentSettings: PortalSettings):
         pcsbEnableSyahriyah: data.pcsb_enable_syahriyah !== undefined ? data.pcsb_enable_syahriyah : workingSettings.pcsbEnableSyahriyah,
       };
 
-      // Also persist to /api/settings
-      fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(merged)
-      }).catch(() => {});
+      if (!hasAuthoritativeServerSettings) {
+        fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(merged)
+        }).catch(() => {});
+      }
 
       return merged;
     }

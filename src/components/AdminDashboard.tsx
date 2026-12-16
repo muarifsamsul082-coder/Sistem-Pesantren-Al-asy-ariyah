@@ -1119,7 +1119,7 @@ export default function AdminDashboard({
   const [ppdbSearch, setPpdbSearch] = React.useState('');
   const [ppdbStatusFilter, setPpdbStatusFilter] = React.useState('Semua');
   const [ppdbGenderFilter, setPpdbGenderFilter] = React.useState('Semua');
-  const [ppdbSortFilter, setPpdbSortFilter] = React.useState<'nama-jenjang' | 'terbaru'>('nama-jenjang');
+  const [ppdbSortFilter, setPpdbSortFilter] = React.useState<'awal-akhir' | 'nama-jenjang' | 'terbaru'>('awal-akhir');
 
   // Donasi Admin states
   const [localDonations, setLocalDonations] = React.useState<DonationRecord[]>(() => {
@@ -2131,21 +2131,21 @@ export default function AdminDashboard({
     const val = rawVal ? normalizeDateToYMD(rawVal) : '';
     const updated: PortalSettings = {
       ...editSettings,
-      [field]: val
+      [field]: val,
+      updatedAt: Date.now()
     };
 
     setEditSettings(updated);
     setSettings(updated);
     setIsSettingsDirty(false);
     markLocalDataChanged('settings');
-    localStorage.setItem('pesantren_settings_last_modified', Date.now().toString());
+    localStorage.setItem('pesantren_settings_last_modified', String(updated.updatedAt));
 
     try {
       localStorage.setItem('pesantren_settings', JSON.stringify(updated));
       window.dispatchEvent(new CustomEvent('pesantren_settings_updated', { detail: updated }));
-      window.dispatchEvent(new Event('pesantren_db_sync'));
 
-      fetch('/api/settings', {
+      await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
@@ -2154,6 +2154,8 @@ export default function AdminDashboard({
       if (isSupabaseConfigured()) {
         await pushSettingsToSupabase(updated);
       }
+
+      window.dispatchEvent(new Event('pesantren_db_sync'));
 
       const label = field === 'ppdbStartDate' ? 'Mulai' : 'Akhir';
       showAlert('success', val 
@@ -2170,8 +2172,8 @@ export default function AdminDashboard({
     let start = editSettings.ppdbStartDate ? normalizeDateToYMD(editSettings.ppdbStartDate) : '';
     let end = editSettings.ppdbEndDate ? normalizeDateToYMD(editSettings.ppdbEndDate) : '';
 
-    // Jika dibuka secara manual, bersihkan batas tanggal yang bertentangan
-    // agar portal tidak mental / tetap terbuka langsung
+    // Jika dibuka secara manual, bersihkan batas tanggal yang sudah lewat/belum mulai
+    // agar portal tetap bisa dibuka sesuai pilihan admin
     if (isChecked) {
       if (end && todayStr > end) {
         end = '';
@@ -2185,21 +2187,21 @@ export default function AdminDashboard({
       ...editSettings,
       ppdbOpen: isChecked,
       ppdbStartDate: start,
-      ppdbEndDate: end
+      ppdbEndDate: end,
+      updatedAt: Date.now()
     };
 
     setEditSettings(nextSettings);
     setSettings(nextSettings);
     setIsSettingsDirty(false);
     markLocalDataChanged('settings');
-    localStorage.setItem('pesantren_settings_last_modified', Date.now().toString());
+    localStorage.setItem('pesantren_settings_last_modified', String(nextSettings.updatedAt));
 
     try {
       localStorage.setItem('pesantren_settings', JSON.stringify(nextSettings));
       window.dispatchEvent(new CustomEvent('pesantren_settings_updated', { detail: nextSettings }));
-      window.dispatchEvent(new Event('pesantren_db_sync'));
 
-      fetch('/api/settings', {
+      await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextSettings)
@@ -2209,9 +2211,11 @@ export default function AdminDashboard({
         await pushSettingsToSupabase(nextSettings);
       }
 
+      window.dispatchEvent(new Event('pesantren_db_sync'));
+
       showAlert('success', isChecked 
         ? 'Status Pendaftaran Online (PPDB) berhasil DIBUKA untuk seluruh perangkat!' 
-        : 'Status Pendaftaran Online (PPDB) berhasil DITUTUP untuk seluruh perangkat.');
+        : 'Status Pendaftaran Online (PPDB) berhasil DITUTUP dan dikunci untuk seluruh perangkat.');
     } catch (err: any) {
       console.error("Gagal sinkronisasi toggle PPDB:", err);
       showAlert('danger', 'Gagal memperbarui status pendaftaran online ke cloud.');
@@ -3186,7 +3190,12 @@ export default function AdminDashboard({
           <tbody>
     `;
 
-    ppdbList.forEach((reg, idx) => {
+    const sortedForExcel = [...(ppdbList || [])].sort((a, b) => {
+      const ka = a.createdAt || a.registrationDate || '';
+      const kb = b.createdAt || b.registrationDate || '';
+      return ka.localeCompare(kb);
+    });
+    sortedForExcel.forEach((reg, idx) => {
       const statusColor = reg.status === 'Diterima' ? '#15803d' : reg.status === 'Ditolak' ? '#b91c1c' : '#b45309';
       html += `
         <tr style="background-color: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
@@ -4388,14 +4397,27 @@ export default function AdminDashboard({
     window.dispatchEvent(new Event('pesantren_settings_updated'));
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSettings(editSettings);
-    localStorage.setItem('pesantren_settings', JSON.stringify(editSettings));
+    const finalSettings = autoAdjustPpdbSettings({
+      ...editSettings,
+      updatedAt: Date.now()
+    });
+    setEditSettings(finalSettings);
+    setSettings(finalSettings);
     markLocalDataChanged('settings');
+    try {
+      localStorage.setItem('pesantren_settings_last_modified', String(finalSettings.updatedAt));
+      localStorage.setItem('pesantren_settings', JSON.stringify(finalSettings));
+    } catch {}
 
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(finalSettings)
+    }).catch(() => {});
     if (isSupabaseConfigured()) {
-      pushSettingsToSupabase(editSettings).catch(err => console.error('Cloud save settings error:', err));
+      pushSettingsToSupabase(finalSettings).catch(err => console.error('Cloud save settings error:', err));
     }
     window.dispatchEvent(new Event('pesantren_settings_updated'));
     window.dispatchEvent(new Event('pesantren_db_sync'));
@@ -4674,6 +4696,11 @@ export default function AdminDashboard({
     return 0;
   });
 
+  const ppdbIndexMap = new Map<string, number>();
+  (ppdbList || []).forEach((item, idx) => {
+    if (item && item.id) ppdbIndexMap.set(item.id, idx);
+  });
+
   const filteredPpdb = (ppdbList || []).filter(p => {
     if (!p) return false;
     const pName = (p.fullName || '').toLowerCase();
@@ -4715,7 +4742,24 @@ export default function AdminDashboard({
     if (ppdbSortFilter === 'nama-jenjang') {
       return (a.fullName || '').localeCompare(b.fullName || '') || (a.jenjangPendidikan || 'Madrasah saja').localeCompare(b.jenjangPendidikan || 'Madrasah saja');
     }
-    return (b.registrationDate || '').localeCompare(a.registrationDate || '');
+    if (ppdbSortFilter === 'terbaru') {
+      const kb = b.createdAt || b.registrationDate || '';
+      const ka = a.createdAt || a.registrationDate || '';
+      const cmp = kb.localeCompare(ka);
+      if (cmp !== 0) return cmp;
+      return (ppdbIndexMap.get(b.id) ?? 0) - (ppdbIndexMap.get(a.id) ?? 0);
+    }
+    // Default 'awal-akhir': urut kronologis dari pendaftar paling awal sampai akhir tanpa lompat
+    const dateA = a.registrationDate || '';
+    const dateB = b.registrationDate || '';
+    const dateCmp = dateA.localeCompare(dateB);
+    if (dateCmp !== 0) return dateCmp;
+    const createdA = a.createdAt || '';
+    const createdB = b.createdAt || '';
+    if (createdA && createdB && createdA !== createdB) {
+      return createdA.localeCompare(createdB);
+    }
+    return (ppdbIndexMap.get(a.id) ?? 0) - (ppdbIndexMap.get(b.id) ?? 0);
   });
 
   const filteredBills = (bills || []).filter(b => {
@@ -6597,11 +6641,12 @@ export default function AdminDashboard({
                 <label className="text-emerald-950 font-bold block mb-1 text-[11px]">Urutan Data</label>
                 <select
                   value={ppdbSortFilter}
-                  onChange={(e) => setPpdbSortFilter(e.target.value as 'nama-jenjang' | 'terbaru')}
+                  onChange={(e) => setPpdbSortFilter(e.target.value as 'awal-akhir' | 'nama-jenjang' | 'terbaru')}
                   className="w-full bg-white border border-emerald-200 rounded-lg px-2.5 py-1 text-xs font-bold text-emerald-950 focus:ring-1 focus:ring-emerald-700"
                 >
-                  <option value="nama-jenjang">Nama & Jenjang Sekolah</option>
+                  <option value="awal-akhir">Awal ke Akhir (Kronologis)</option>
                   <option value="terbaru">Pendaftar Terbaru</option>
+                  <option value="nama-jenjang">Nama & Jenjang Sekolah</option>
                 </select>
               </div>
             </div>
@@ -10149,7 +10194,7 @@ export default function AdminDashboard({
                         ? { ...r, bankName: bankFormName, accountNumber: bankFormNumber, accountName: bankFormOwner, qrisString: bankFormQrisString.trim() || undefined }
                         : r
                     );
-                    const updatedSettings = { ...editSettings, rekeningList: updatedList };
+                    const updatedSettings = { ...editSettings, rekeningList: updatedList, updatedAt: Date.now() };
                     setEditSettings(updatedSettings);
                     setSettings(updatedSettings);
                     updateAndPersistSettings(updatedSettings);
@@ -10166,7 +10211,7 @@ export default function AdminDashboard({
                       isMain: (editSettings.rekeningList || []).length === 0
                     };
                     const updatedList = [...(editSettings.rekeningList || []), newAccount];
-                    const updatedSettings = { ...editSettings, rekeningList: updatedList };
+                    const updatedSettings = { ...editSettings, rekeningList: updatedList, updatedAt: Date.now() };
                     setEditSettings(updatedSettings);
                     setSettings(updatedSettings);
                     updateAndPersistSettings(updatedSettings);

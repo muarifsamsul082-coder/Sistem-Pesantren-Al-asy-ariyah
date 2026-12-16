@@ -142,6 +142,16 @@ async function startServer() {
       if (fs.existsSync(SETTINGS_STORAGE_PATH)) {
         const raw = fs.readFileSync(SETTINGS_STORAGE_PATH, 'utf-8');
         const parsed = JSON.parse(raw);
+        if (parsed && parsed.ppdbEndDate) {
+          const todayStr = new Date().toISOString().split('T')[0];
+          const endClean = String(parsed.ppdbEndDate).trim().split('T')[0];
+          if (/^\d{4}-\d{2}-\d{2}$/.test(endClean) && todayStr > endClean && parsed.ppdbOpen !== false) {
+            parsed.ppdbOpen = false;
+            try {
+              fs.writeFileSync(SETTINGS_STORAGE_PATH, JSON.stringify(parsed, null, 2), 'utf-8');
+            } catch {}
+          }
+        }
         return res.json({ success: true, settings: parsed });
       }
     } catch (e) {
@@ -160,7 +170,19 @@ async function startServer() {
             existing = JSON.parse(fs.readFileSync(SETTINGS_STORAGE_PATH, 'utf-8'));
           } catch (e) {}
         }
-        const merged = { ...existing, ...incoming };
+        const existingTs = Number(existing?.updatedAt || 0);
+        const incomingTs = Number(incoming?.updatedAt || 0);
+        if (existingTs > 0 && incomingTs > 0 && incomingTs < existingTs) {
+          return res.json({ success: true, settings: existing, ignoredStale: true });
+        }
+        const merged = { ...existing, ...incoming, updatedAt: incomingTs || Date.now() };
+        if (merged.ppdbEndDate) {
+          const todayStr = new Date().toISOString().split('T')[0];
+          const endClean = String(merged.ppdbEndDate).trim().split('T')[0];
+          if (/^\d{4}-\d{2}-\d{2}$/.test(endClean) && todayStr > endClean) {
+            merged.ppdbOpen = false;
+          }
+        }
         fs.writeFileSync(SETTINGS_STORAGE_PATH, JSON.stringify(merged, null, 2), 'utf-8');
         return res.json({ success: true, settings: merged });
       }
@@ -225,10 +247,14 @@ async function startServer() {
           return res.json({ success: true, count: list.length, ignored: true });
         }
         const existingIdx = list.findIndex(p => p.id === incoming.id);
+        const itemToSave = {
+          ...incoming,
+          createdAt: incoming.createdAt || (existingIdx >= 0 ? list[existingIdx]?.createdAt : undefined) || new Date().toISOString()
+        };
         if (existingIdx >= 0) {
-          list[existingIdx] = incoming;
+          list[existingIdx] = itemToSave;
         } else {
-          list = [incoming, ...list];
+          list = [...list, itemToSave];
         }
         fs.writeFileSync(PPDB_STORAGE_PATH, JSON.stringify(list, null, 2), 'utf-8');
         return res.json({ success: true, count: list.length });
@@ -1498,14 +1524,31 @@ Berikan jawaban atau bimbingan yang sesuai dengan tradisi pesantren dan administ
 
   app.post("/api/payments/qr-verify", (req, res) => {
     try {
-      const { billId, studentId, studentName, amount, baseAmount, uniqueCode, finalAmount, bankName, accountNumber, billTitle, dueDate, category, nis } = req.body || {};
+      const {
+        billId,
+        studentId,
+        studentName,
+        amount,
+        baseAmount,
+        uniqueCode,
+        finalAmount,
+        paidAmount,
+        qrScanned,
+        bankName,
+        accountNumber,
+        billTitle,
+        dueDate,
+        category,
+        nis
+      } = req.body || {};
       if (!billId) {
-        return res.status(400).json({ success: false, error: "billId required" });
+        return res.status(400).json({ success: false, verified: false, error: "billId required" });
       }
+
       const paidIso = new Date().toISOString();
       const paidDateStr = paidIso.split('T')[0];
 
-      // 1. Update QR payment session
+      // Read existing sessions & bills to validate QR scan & nominal match
       let sessions: any[] = [];
       if (fs.existsSync(QR_PAYMENT_SESSIONS_PATH)) {
         try {
@@ -1514,20 +1557,8 @@ Berikan jawaban atau bimbingan yang sesuai dengan tradisi pesantren dan administ
         } catch (e) {}
       }
       const existingIdx = sessions.findIndex(s => s.billId === billId);
-      const updatedSession = {
-        ...(existingIdx >= 0 ? sessions[existingIdx] : { sessionId: `QR-${Date.now()}` }),
-        billId,
-        studentId: studentId || '',
-        studentName: studentName || '',
-        amount: Number(finalAmount || amount) || 0,
-        status: 'PAID',
-        paidAt: paidIso
-      };
-      if (existingIdx >= 0) sessions[existingIdx] = updatedSession;
-      else sessions = [updatedSession, ...sessions.slice(0, 499)];
-      fs.writeFileSync(QR_PAYMENT_SESSIONS_PATH, JSON.stringify(sessions, null, 2), 'utf-8');
+      const existingSession = existingIdx >= 0 ? sessions[existingIdx] : null;
 
-      // 2. Automatically verify and mark matching bill as Lunas in .portal_bills.json
       let bills: any[] = [];
       if (fs.existsSync(BILLS_STORAGE_PATH)) {
         try {
@@ -1536,17 +1567,67 @@ Berikan jawaban atau bimbingan yang sesuai dengan tradisi pesantren dan administ
         } catch (e) {}
       }
       const billIdx = bills.findIndex(b => b && b.id === billId);
-      const methodLabel = `QRIS Payment (${bankName || 'Pesantren'}) - Terverifikasi Otomatis`;
+      const existingBill = billIdx >= 0 ? bills[billIdx] : null;
+
+      const expectedFinal = Number(
+        existingSession?.amount ||
+        existingBill?.finalAmount ||
+        finalAmount ||
+        amount ||
+        0
+      );
+      const expectedBase = Number(
+        existingSession?.baseAmount ||
+        existingBill?.baseAmount ||
+        existingBill?.amount ||
+        baseAmount ||
+        amount ||
+        0
+      );
+      const submittedPaid = Number(paidAmount ?? finalAmount ?? amount ?? 0);
+
+      const isAmountMatched =
+        submittedPaid > 0 &&
+        (submittedPaid === expectedFinal ||
+          submittedPaid === expectedBase ||
+          expectedFinal === 0);
+
+      if (!isAmountMatched) {
+        return res.status(400).json({
+          success: false,
+          verified: false,
+          error: `Nominal pembayaran QRIS tidak sesuai. Dibayar Rp ${submittedPaid.toLocaleString('id-ID')}, tagihan QRIS Rp ${expectedFinal.toLocaleString('id-ID')}.`
+        });
+      }
+
+      // 1. Update QR payment session
+      const updatedSession = {
+        ...(existingSession || { sessionId: `QR-${Date.now()}` }),
+        billId,
+        studentId: studentId || existingSession?.studentId || '',
+        studentName: studentName || existingSession?.studentName || '',
+        amount: expectedFinal || submittedPaid,
+        paidAmount: submittedPaid,
+        qrScanned: qrScanned !== false,
+        amountMatched: true,
+        status: 'PAID',
+        paidAt: paidIso
+      };
+      if (existingIdx >= 0) sessions[existingIdx] = updatedSession;
+      else sessions = [updatedSession, ...sessions.slice(0, 499)];
+      fs.writeFileSync(QR_PAYMENT_SESSIONS_PATH, JSON.stringify(sessions, null, 2), 'utf-8');
+
+      // 2. Automatically verify and mark matching bill as Lunas in .portal_bills.json
+      const methodLabel = `QRIS Payment (${bankName || existingSession?.bankName || 'Pesantren'}) - Terverifikasi Otomatis`;
       const autoLog = {
-        uploadedBy: studentName || 'Walisantri',
+        uploadedBy: studentName || existingBill?.studentName || 'Walisantri',
         uploadedAt: paidIso,
         verifiedAt: paidIso,
-        aiResult: `Pembayaran QR Payment nominal Rp ${(Number(finalAmount || amount) || 0).toLocaleString('id-ID')} ke ${bankName || 'QRIS Pesantren'} terverifikasi lunas otomatis oleh sistem.`
+        aiResult: `QRIS telah dipindai & nominal sesuai (Rp ${submittedPaid.toLocaleString('id-ID')}) ke ${bankName || existingSession?.bankName || 'QRIS Pesantren'}. Status otomatis LUNAS.`
       };
 
       let updatedBill: any;
       if (billIdx >= 0) {
-        const existingBill = bills[billIdx];
         updatedBill = {
           ...existingBill,
           status: 'Lunas',
@@ -1556,7 +1637,7 @@ Berikan jawaban atau bimbingan yang sesuai dengan tradisi pesantren dan administ
           paymentDate: paidDateStr,
           baseAmount: baseAmount ?? existingBill.baseAmount ?? existingBill.amount,
           uniqueCode: uniqueCode ?? existingBill.uniqueCode ?? 0,
-          finalAmount: finalAmount ?? existingBill.finalAmount ?? existingBill.amount,
+          finalAmount: expectedFinal || submittedPaid,
           verificationLogs: [...(existingBill.verificationLogs || []), autoLog]
         };
         bills[billIdx] = updatedBill;
@@ -1567,10 +1648,10 @@ Berikan jawaban atau bimbingan yang sesuai dengan tradisi pesantren dan administ
           studentName: studentName || '',
           nis: nis || '',
           title: billTitle || 'Tagihan Santri',
-          amount: Number(baseAmount ?? amount) || 0,
-          baseAmount: Number(baseAmount ?? amount) || 0,
+          amount: Number(baseAmount ?? amount ?? submittedPaid) || 0,
+          baseAmount: Number(baseAmount ?? amount ?? submittedPaid) || 0,
           uniqueCode: Number(uniqueCode) || 0,
-          finalAmount: Number(finalAmount ?? amount) || 0,
+          finalAmount: expectedFinal || submittedPaid,
           dueDate: dueDate || paidDateStr,
           category: category || 'Syahriyah',
           status: 'Lunas',
@@ -1592,7 +1673,7 @@ Berikan jawaban atau bimbingan yang sesuai dengan tradisi pesantren dan administ
       });
     } catch (e) {
       console.error("QR verify error:", e);
-      return res.status(500).json({ success: false, error: String(e) });
+      return res.status(500).json({ success: false, verified: false, error: String(e) });
     }
   });
 

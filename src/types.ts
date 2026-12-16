@@ -63,6 +63,7 @@ export interface PCSBRegistration {
   verifiedDocuments?: string[];
   isLocked?: boolean;
   studentId?: string;
+  createdAt?: string;
 }
 
 export interface TahfidzLog {
@@ -312,6 +313,7 @@ export interface PortalSettings {
   ppdbOpen?: boolean;
   ppdbStartDate?: string;
   ppdbEndDate?: string;
+  updatedAt?: number;
   pesantrenBankName?: string;
 
   // New student (PCSB) auto billing configurations

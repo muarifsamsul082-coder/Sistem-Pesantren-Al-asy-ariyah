@@ -108,20 +108,23 @@ export function autoAdjustPpdbSettings<T extends { ppdbOpen?: boolean; ppdbStart
   const todayStr = getTodayDateString();
   const start = settings.ppdbStartDate ? normalizeDateToYMD(settings.ppdbStartDate) : '';
   let end = settings.ppdbEndDate ? normalizeDateToYMD(settings.ppdbEndDate) : '';
-  
-  // Jika tanggal pendaftaran ditutup sudah melewati 1 bulan dari tanggal sekarang, hapus tanggalnya
-  if (end && isDateMoreThanOneMonthAgo(end)) {
-    end = '';
+  let ppdbOpen = settings.ppdbOpen;
+
+  // Jika tanggal akhir sudah lewat, tutup pendaftaran secara otomatis dan kunci tetap tertutup
+  if (end && todayStr > end) {
+    ppdbOpen = false;
   }
 
-  // Jika admin membuka pendaftaran (ppdbOpen: true) namun tanggal akhir berada di masa lampau,
-  // hapus tanggal akhir otomatis agar portal tidak mental / menolak terbuka
-  if (settings.ppdbOpen === true && end && todayStr > end) {
+  // Jika tanggal pendaftaran ditutup sudah melewati 1 bulan dari tanggal sekarang,
+  // bersihkan tanggal lamanya namun tetap pertahankan ppdbOpen = false agar tidak terbuka sendiri
+  if (end && isDateMoreThanOneMonthAgo(end)) {
+    ppdbOpen = false;
     end = '';
   }
 
   return {
     ...settings,
+    ppdbOpen,
     ppdbStartDate: start,
     ppdbEndDate: end,
   };
@@ -132,7 +135,7 @@ export function autoAdjustPpdbSettings<T extends { ppdbOpen?: boolean; ppdbStart
  * and optional start/end dates.
  * If dates are defined:
  *   - today < start_date -> Automatically closed (Not yet open)
- *   - today > end_date -> Automatically closed (Expired/Ended & checkmark cleared)
+ *   - today > end_date -> Automatically closed (Expired/Ended)
  *   - start_date <= today <= end_date -> Open
  * If dates are empty, it relies purely on ppdbOpen boolean flag.
  */
@@ -153,19 +156,8 @@ export function isPpdbCurrentlyActive(settings?: {
   }
 
   const todayStr = getTodayDateString();
-  const start = settings.ppdbStartDate?.trim() || '';
-  let end = settings.ppdbEndDate?.trim() || '';
-
-  // Tanggal pada pendaftaran ditutup dihapus jika tanggal sudah melewati satu bulan pada tanggal berjalan
-  if (end && isDateMoreThanOneMonthAgo(end)) {
-    end = '';
-  }
-
-  // Jika admin mengaktifkan pendaftaran (ppdbOpen === true) tetapi tanggal batas akhir lampau,
-  // pastikan tidak memblokir akses pendaftaran dan izinkan tetap buka.
-  if (settings.ppdbOpen === true && end && todayStr > end) {
-    end = '';
-  }
+  const start = settings.ppdbStartDate?.trim() ? normalizeDateToYMD(settings.ppdbStartDate) : '';
+  const end = settings.ppdbEndDate?.trim() ? normalizeDateToYMD(settings.ppdbEndDate) : '';
 
   const startFormatted = formatIndonesianDate(start);
   const endFormatted = formatIndonesianDate(end);

@@ -106,6 +106,7 @@ import {
   pushPpdbToSupabase,
   subscribeToSupabaseRealtime,
   isLocalDataRecentlyChanged,
+  markLocalDataChanged,
   loadServerDeletedIds,
   getDeletedIdsSet,
   syncAlumniWithSupabase,
@@ -918,7 +919,7 @@ export default function App() {
         const currentLocal = getLocal<PortalSettings>('pesantren_settings', DEFAULT_SETTINGS);
         const lastModStr = localStorage.getItem('pesantren_settings_last_modified');
         const lastModTime = lastModStr ? parseInt(lastModStr, 10) : 0;
-        const isLocallyModifiedRecently = (Date.now() - lastModTime < 12000) || isLocalDataRecentlyChanged('settings', 12000);
+        const isLocallyModifiedRecently = (Date.now() - lastModTime < 20000) || isLocalDataRecentlyChanged('settings', 20000);
 
         if (isLocallyModifiedRecently) {
           // If locally changed recently, push local settings to server rather than overwriting
@@ -928,35 +929,43 @@ export default function App() {
             body: JSON.stringify(currentLocal)
           }).catch(e => console.warn('Push recent local settings to server error:', e));
         } else {
+          const res = await fetch('/api/settings');
+          if (res.ok) {
+            const json = await res.json();
+            if (json && json.success && json.settings) {
+              const remoteSettings = json.settings;
+              const localUpdatedAt = Number(currentLocal.updatedAt || 0);
+              const remoteUpdatedAt = Number(remoteSettings.updatedAt || 0);
+              if (localUpdatedAt > 0 && remoteUpdatedAt > 0 && localUpdatedAt > remoteUpdatedAt) {
+                fetch('/api/settings', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(currentLocal)
+                }).catch(() => {});
+              } else {
+                const mergedSettings: PortalSettings = {
+                  ...DEFAULT_SETTINGS,
+                  ...currentLocal,
+                  ...remoteSettings,
+                  ppdbOpen: typeof remoteSettings.ppdbOpen === 'boolean' ? remoteSettings.ppdbOpen : (typeof currentLocal.ppdbOpen === 'boolean' ? currentLocal.ppdbOpen : DEFAULT_SETTINGS.ppdbOpen),
+                  ppdbStartDate: remoteSettings.ppdbStartDate !== undefined ? remoteSettings.ppdbStartDate : (currentLocal.ppdbStartDate || ''),
+                  ppdbEndDate: remoteSettings.ppdbEndDate !== undefined ? remoteSettings.ppdbEndDate : (currentLocal.ppdbEndDate || ''),
+                };
+                const adjusted = autoAdjustPpdbSettings(mergedSettings);
+                setSettings(adjusted);
+                localStorage.setItem('pesantren_settings', JSON.stringify(adjusted));
 
-        const res = await fetch('/api/settings');
-        if (res.ok) {
-          const json = await res.json();
-          if (json && json.success && json.settings) {
-            const remoteSettings = json.settings;
-            // Remote server settings have authoritative precedence across devices
-            const mergedSettings: PortalSettings = {
-              ...DEFAULT_SETTINGS,
-              ...currentLocal,
-              ...remoteSettings,
-              ppdbOpen: typeof remoteSettings.ppdbOpen === 'boolean' ? remoteSettings.ppdbOpen : (typeof currentLocal.ppdbOpen === 'boolean' ? currentLocal.ppdbOpen : DEFAULT_SETTINGS.ppdbOpen),
-              ppdbStartDate: remoteSettings.ppdbStartDate !== undefined ? remoteSettings.ppdbStartDate : (currentLocal.ppdbStartDate || ''),
-              ppdbEndDate: remoteSettings.ppdbEndDate !== undefined ? remoteSettings.ppdbEndDate : (currentLocal.ppdbEndDate || ''),
-            };
-            const adjusted = autoAdjustPpdbSettings(mergedSettings);
-            setSettings(adjusted);
-            localStorage.setItem('pesantren_settings', JSON.stringify(adjusted));
-
-            if (Array.isArray(adjusted.availableFormalClasses) && adjusted.availableFormalClasses.length > 0) {
-              setAvailableFormalClasses(adjusted.availableFormalClasses);
-              localStorage.setItem('pesantren_available_formal_classes', JSON.stringify(adjusted.availableFormalClasses));
-            }
-            if (Array.isArray(adjusted.availableMadrasahClasses) && adjusted.availableMadrasahClasses.length > 0) {
-              setAvailableMadrasahClasses(adjusted.availableMadrasahClasses);
-              localStorage.setItem('pesantren_available_madrasah_classes', JSON.stringify(adjusted.availableMadrasahClasses));
+                if (Array.isArray(adjusted.availableFormalClasses) && adjusted.availableFormalClasses.length > 0) {
+                  setAvailableFormalClasses(adjusted.availableFormalClasses);
+                  localStorage.setItem('pesantren_available_formal_classes', JSON.stringify(adjusted.availableFormalClasses));
+                }
+                if (Array.isArray(adjusted.availableMadrasahClasses) && adjusted.availableMadrasahClasses.length > 0) {
+                  setAvailableMadrasahClasses(adjusted.availableMadrasahClasses);
+                  localStorage.setItem('pesantren_available_madrasah_classes', JSON.stringify(adjusted.availableMadrasahClasses));
+                }
+              }
             }
           }
-        }
         }
       } catch (e) {
         // network or server error handled gracefully
@@ -994,7 +1003,7 @@ export default function App() {
                   body: JSON.stringify(item)
                 }).catch(() => {});
               });
-              const merged = [...unsynced, ...serverPpdb];
+              const merged = [...serverPpdb, ...unsynced];
               setPpdbList(merged);
               localStorage.setItem('pesantren_ppdb', JSON.stringify(merged));
             } else if (serverPpdb.length > 0 || localPpdb.length === 0) {
@@ -1305,7 +1314,7 @@ export default function App() {
         const currentLocalSettings = getLocal<PortalSettings>('pesantren_settings', DEFAULT_SETTINGS);
         const lastModCloudStr = localStorage.getItem('pesantren_settings_last_modified');
         const lastModCloudTime = lastModCloudStr ? parseInt(lastModCloudStr, 10) : 0;
-        if (!isLocalDataRecentlyChanged('settings', 12000) && (Date.now() - lastModCloudTime >= 12000)) {
+        if (!isLocalDataRecentlyChanged('settings', 20000) && (Date.now() - lastModCloudTime >= 20000)) {
           const remoteSettings = await syncSettingsWithSupabase(currentLocalSettings);
           if (remoteSettings) {
             const mergedSettings: PortalSettings = {
@@ -1552,11 +1561,15 @@ export default function App() {
   }, [bills]);
 
   const saveSettings = (newSettings: PortalSettings) => {
-    const adjusted = autoAdjustPpdbSettings(newSettings);
+    const adjusted = autoAdjustPpdbSettings({
+      ...newSettings,
+      updatedAt: newSettings.updatedAt || Date.now(),
+    });
     setSettings(adjusted);
+    markLocalDataChanged('settings');
     try {
       localStorage.setItem('pesantren_settings', JSON.stringify(adjusted));
-      localStorage.setItem('pesantren_settings_last_modified', Date.now().toString());
+      localStorage.setItem('pesantren_settings_last_modified', String(adjusted.updatedAt || Date.now()));
     } catch (e) {
       console.warn('localStorage settings quota warning:', e);
     }
@@ -1615,15 +1628,16 @@ export default function App() {
       ...newReg,
       id: regId,
       registrationDate: newReg.registrationDate || new Date().toISOString().split('T')[0],
+      createdAt: (newReg as any).createdAt || new Date().toISOString(),
       status: (newReg.status as any) || 'Diproses'
     };
-    const updatedList = [regWithId, ...ppdbList.filter(p => p && p.id !== regId)];
+    const updatedList = [...ppdbList.filter(p => p && p.id !== regId), regWithId];
     setPpdbList(updatedList);
     try {
       localStorage.setItem('pesantren_ppdb', JSON.stringify(updatedList));
       const existingPPDBList = JSON.parse(localStorage.getItem('pesantren_ppdb_list') || '[]');
       const filteredExisting = Array.isArray(existingPPDBList) ? existingPPDBList.filter((p: any) => p && p.id !== regId) : [];
-      localStorage.setItem('pesantren_ppdb_list', JSON.stringify([regWithId, ...filteredExisting]));
+      localStorage.setItem('pesantren_ppdb_list', JSON.stringify([...filteredExisting, regWithId]));
     } catch (e) {
       console.error(e);
     }

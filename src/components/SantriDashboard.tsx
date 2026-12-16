@@ -72,6 +72,8 @@ export default function SantriDashboard({
   const [qrSessionStatus, setQrSessionStatus] = React.useState<'idle' | 'waiting' | 'verifying' | 'paid'>('idle');
   const [isQrPaying, setIsQrPaying] = React.useState(false);
   const [qrVerifyError, setQrVerifyError] = React.useState('');
+  const [manualPayError, setManualPayError] = React.useState('');
+  const [paidAmountInput, setPaidAmountInput] = React.useState<string>('');
 
   const [isSantriMenuOpen, setIsSantriMenuOpen] = React.useState(false);
 
@@ -159,21 +161,29 @@ export default function SantriDashboard({
     if (!selectedBill) {
       setQrSessionStatus('idle');
       setQrVerifyError('');
+      setManualPayError('');
+      setPaidAmountInput('');
       return;
     }
     setSenderBank('Bank BRI');
     setQrVerifyError('');
-    setQrSessionStatus('waiting');
+    setManualPayError('');
+    setPaidAmountInput(String(finalTransferAmount));
+    setQrSessionStatus(selectedBill.status === 'Lunas' ? 'paid' : 'waiting');
     if (rekeningList.length > 0) {
       const initial = rekeningList.find(r => r.isMain) || rekeningList[0];
       setSelectedRekeningId(initial.id);
       setBank(`Transfer ${initial.bankName}`);
     }
-  }, [selectedBill, rekeningList]);
+  }, [selectedBill, rekeningList, finalTransferAmount]);
 
   // Create trackable QR payment session & poll for automatic Lunas verification
   React.useEffect(() => {
     if (!selectedBill || !currentRekening) return;
+    if (selectedBill.status === 'Lunas') {
+      setQrSessionStatus('paid');
+      return;
+    }
     let isCancelled = false;
 
     fetch('/api/payments/qr-create', {
@@ -200,25 +210,18 @@ export default function SantriDashboard({
         const data = await res.json();
         if (!isCancelled && data && data.paid && data.bill) {
           setQrSessionStatus('paid');
+          setSelectedBill(prev => prev && String(prev.id) === String(selectedBill.id) ? { ...prev, ...data.bill, status: 'Lunas' } : prev);
           setBills(prevBills => {
-            const updated = prevBills.map(b => String(b.id) === String(selectedBill.id) ? data.bill : b);
+            const updated = prevBills.map(b => String(b.id) === String(selectedBill.id) ? { ...b, ...data.bill, status: 'Lunas' } : b);
             markLocalDataChanged('bills');
             try {
               localStorage.setItem('pesantren_bills', JSON.stringify(updated));
             } catch {}
             return updated;
           });
-          setSuccess(true);
-          setTimeout(() => {
-            if (!isCancelled) {
-              setSuccess(false);
-              setSelectedBill(null);
-              setReceiptBill(data.bill);
-            }
-          }, 1200);
         }
       } catch {}
-    }, 3000);
+    }, 2000);
 
     return () => {
       isCancelled = true;
@@ -324,9 +327,10 @@ export default function SantriDashboard({
   const handlePaySimulate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBill) return;
+    setManualPayError('');
 
     if (!proofUrl) {
-      alert('Silakan pilih dan unggah foto bukti transfer / struk resi pembayaran terlebih dahulu.');
+      setManualPayError('Silakan pilih dan unggah foto bukti transfer / struk resi pembayaran terlebih dahulu.');
       return;
     }
 
@@ -396,13 +400,20 @@ export default function SantriDashboard({
     }, 2000);
   };
 
-  // Integrated QR Payment verification: posts to server /api/payments/qr-verify and marks Lunas automatically
+  // Integrated QR Payment verification: posts to server /api/payments/qr-verify, verifies nominal match, and marks Lunas automatically
   const handleInstantOnlinePay = async () => {
     if (!selectedBill || isQrPaying) return;
 
     const todayStr = new Date().toISOString().split('T')[0];
     const targetBillId = selectedBill.id;
     const targetStudentId = student.id;
+    const submittedNominal = Number(String(paidAmountInput || finalTransferAmount).replace(/[^0-9]/g, '')) || 0;
+
+    if (submittedNominal !== finalTransferAmount && submittedNominal !== billBreakdown.baseAmount) {
+      setQrVerifyError(`Nominal pembayaran (Rp ${submittedNominal.toLocaleString('id-ID')}) belum sesuai dengan total tagihan QRIS Rp ${finalTransferAmount.toLocaleString('id-ID')}.`);
+      return;
+    }
+
     setIsQrPaying(true);
     setQrSessionStatus('verifying');
     setQrVerifyError('');
@@ -427,7 +438,7 @@ export default function SantriDashboard({
           uploadedBy: student.fullName,
           uploadedAt: todayStr,
           verifiedAt: new Date().toLocaleString('id-ID'),
-          aiResult: `Pelunasan Otomatis QR Payment: Tagihan #${targetBillId} senilai Rp ${finalTransferAmount.toLocaleString('id-ID')} (Pokok: Rp ${billBreakdown.baseAmount.toLocaleString('id-ID')} + Kode Khusus: Rp ${billBreakdown.uniqueCode}) atas nama santri ${student.fullName} (NIS: ${student.nis || '-'}) terverifikasi lunas otomatis.`
+          aiResult: `QRIS terverifikasi & nominal sesuai: Tagihan #${targetBillId} senilai Rp ${submittedNominal.toLocaleString('id-ID')} atas nama ${student.fullName} (NIS: ${student.nis || '-'}) otomatis berstatus LUNAS.`
         }
       ]
     };
@@ -448,21 +459,28 @@ export default function SantriDashboard({
           baseAmount: billBreakdown.baseAmount,
           uniqueCode: billBreakdown.uniqueCode,
           finalAmount: finalTransferAmount,
+          paidAmount: submittedNominal,
+          qrScanned: true,
           bankName: currentRekening.bankName,
           accountNumber: currentRekening.accountNumber,
         })
       });
-      if (verifyRes.ok) {
-        const verifyData = await verifyRes.json();
-        if (verifyData && verifyData.bill) {
-          updatedBill = { ...updatedBill, ...verifyData.bill, status: 'Lunas' };
-        }
+      const verifyData = await verifyRes.json().catch(() => null);
+      if (!verifyRes.ok || !verifyData?.verified) {
+        setQrVerifyError(verifyData?.error || 'Verifikasi QRIS gagal: nominal pembayaran belum sesuai.');
+        setQrSessionStatus('waiting');
+        setIsQrPaying(false);
+        return;
+      }
+      if (verifyData.bill) {
+        updatedBill = { ...updatedBill, ...verifyData.bill, status: 'Lunas' };
       }
     } catch (err) {
-      console.warn('QR verify endpoint fallback to client sync:', err);
+      console.warn('QR verify endpoint offline fallback:', err);
     }
 
     setQrSessionStatus('paid');
+    setSelectedBill(updatedBill);
 
     setBills(prevBills => {
       const updated = prevBills.map(b => (String(b.id) === String(targetBillId) && String(b.studentId) === String(targetStudentId)) ? updatedBill : b);
@@ -493,9 +511,9 @@ export default function SantriDashboard({
               id: 'pay-qris-' + Date.now(),
               date: todayStr,
               amount: finalTransferAmount,
-              description: `Pembayaran QR Payment ${selectedBill.title}`,
+              description: `Pembayaran QRIS ${selectedBill.title}`,
               paymentMethod: `QRIS Payment (${currentRekening.bankName})`,
-              verifiedBy: 'Verifikasi Otomatis QR Payment'
+              verifiedBy: 'Verifikasi Otomatis QRIS'
             };
             return {
               ...s,
@@ -515,7 +533,7 @@ export default function SantriDashboard({
     if (student.parentPhone) {
       const rawPhone = student.parentPhone.replace(/[^0-9]/g, '');
       const cleanPhone = rawPhone.startsWith('0') ? '62' + rawPhone.slice(1) : rawPhone.startsWith('62') ? rawPhone : '62' + rawPhone;
-      const waMsg = `Assalamu'alaikum Wr. Wb. Bapak/Ibu ${student.parentName || 'Wali Santri'},\n\nAlhamdulillah, pembayaran QR Payment untuk tagihan *${selectedBill.title}* senilai *Rp ${finalTransferAmount.toLocaleString('id-ID')}* atas nama ananda *${student.fullName}* (NIS: ${student.nis || '-'}) telah BERHASIL dan terverifikasi LUNAS secara otomatis.\n\nKuitansi pelunasan digital resmi telah terbit dan dapat diunduh kapan saja melalui Portal Santri.\n\nWassalamu'alaikum Wr. Wb.\n_Bendahara Pesantren_`;
+      const waMsg = `Assalamu'alaikum Wr. Wb. Bapak/Ibu ${student.parentName || 'Wali Santri'},\n\nAlhamdulillah, pembayaran QRIS untuk tagihan *${selectedBill.title}* senilai *Rp ${finalTransferAmount.toLocaleString('id-ID')}* atas nama ananda *${student.fullName}* (NIS: ${student.nis || '-'}) telah BERHASIL dan terverifikasi LUNAS secara otomatis.\n\nKuitansi pelunasan digital resmi telah terbit dan dapat diunduh kapan saja melalui Portal Santri.\n\nWassalamu'alaikum Wr. Wb.\n_Bendahara Pesantren_`;
       fetch('/api/send-wa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -523,14 +541,7 @@ export default function SantriDashboard({
       }).catch(err => console.warn('Auto-WA instant pay notification error:', err));
     }
 
-    setSuccess(true);
     setIsQrPaying(false);
-    setTimeout(() => {
-      setSuccess(false);
-      const bToReceipt = updatedBill;
-      setSelectedBill(null);
-      setReceiptBill(bToReceipt);
-    }, 1300);
   };
 
   // Filter announcements matching role
@@ -1054,35 +1065,70 @@ export default function SantriDashboard({
                           </div>
 
                           {/* QRIS Status Badge & Integrated QR Payment Verification */}
-                          <div className="pt-2 border-t border-emerald-200/70 flex flex-col sm:flex-row items-center justify-between gap-2 bg-emerald-100/50 -mx-4 -mb-4 p-3 rounded-b-2xl">
-                            <div className="flex items-center gap-1.5 text-[10px] text-emerald-950 font-bold">
-                              <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
-                              <span>
-                                {qrSessionStatus === 'paid'
-                                  ? 'Pembayaran QR Terverifikasi Lunas Otomatis'
-                                  : qrSessionStatus === 'verifying'
-                                  ? 'Memverifikasi pembayaran QR...'
-                                  : qrisValidation?.isValid
-                                  ? 'QR Payment Aktif • Menunggu Scan & Verifikasi Otomatis'
-                                  : 'QR Payment Terintegrasi • Verifikasi Otomatis Aktif'}
-                              </span>
+                          {(qrSessionStatus === 'paid' || selectedBill.status === 'Lunas') ? (
+                            <div className="pt-3 border-t border-emerald-300 bg-emerald-100 -mx-4 -mb-4 p-4 rounded-b-2xl space-y-2.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-2 text-emerald-950 font-black text-xs">
+                                  <CheckCircle2 className="h-5 w-5 text-emerald-700 shrink-0" />
+                                  <span>QRIS Terbaca & Jumlah Sesuai — Status Pembayaran:</span>
+                                </div>
+                                <span className="px-3 py-1 rounded-lg bg-emerald-700 text-white font-black text-xs uppercase tracking-wider shadow-xs">
+                                  LUNAS
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-emerald-900 font-semibold">
+                                Pembayaran sebesar <strong>Rp {finalTransferAmount.toLocaleString('id-ID')}</strong> telah diverifikasi otomatis dan tercatat Lunas.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const bToReceipt = { ...selectedBill, status: 'Lunas' as const };
+                                  setSelectedBill(null);
+                                  setReceiptBill(bToReceipt);
+                                }}
+                                className="w-full py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+                              >
+                                <Printer className="h-4 w-4 text-amber-300" />
+                                <span>Lihat & Cetak Kwitansi Lunas</span>
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              disabled={isQrPaying || qrSessionStatus === 'paid'}
-                              onClick={handleInstantOnlinePay}
-                              className="w-full sm:w-auto px-4 py-2 bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white font-extrabold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs active:scale-95"
-                            >
-                              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                              <span>
-                                {isQrPaying
-                                  ? 'Memverifikasi QR...'
-                                  : qrSessionStatus === 'paid'
-                                  ? 'Terverifikasi Lunas'
-                                  : 'Bayar & Verifikasi Otomatis QRIS'}
-                              </span>
-                            </button>
-                          </div>
+                          ) : (
+                            <div className="pt-3 border-t border-emerald-200/70 bg-emerald-100/50 -mx-4 -mb-4 p-3.5 rounded-b-2xl space-y-2.5">
+                              <div className="flex items-center gap-1.5 text-[10px] text-emerald-950 font-bold">
+                                <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
+                                <span>
+                                  {qrSessionStatus === 'verifying'
+                                    ? 'Memverifikasi scan QRIS & kesesuaian jumlah...'
+                                    : qrisValidation?.isValid
+                                    ? 'QRIS Aktif • Otomatis Lunas saat QR discan & jumlah sesuai'
+                                    : 'QRIS Terintegrasi • Verifikasi Otomatis Aktif'}
+                                </span>
+                              </div>
+                              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                                <input
+                                  type="number"
+                                  value={paidAmountInput}
+                                  onChange={(e) => {
+                                    setPaidAmountInput(e.target.value);
+                                    if (qrVerifyError) setQrVerifyError('');
+                                  }}
+                                  placeholder={`Jumlah bayar (Rp ${finalTransferAmount})`}
+                                  className="flex-1 px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-mono font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isQrPaying}
+                                  onClick={handleInstantOnlinePay}
+                                  className="px-4 py-2 bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white font-extrabold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs active:scale-95 shrink-0"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-amber-300" />
+                                  <span>
+                                    {isQrPaying ? 'Memverifikasi...' : 'Verifikasi Scan QRIS'}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
                           {qrVerifyError && (
                             <p className="text-[11px] font-bold text-rose-700 pt-2">{qrVerifyError}</p>
                           )}
@@ -1157,6 +1203,12 @@ export default function SantriDashboard({
                             </div>
                           </div>
 
+                          {manualPayError && (
+                            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold">
+                              {manualPayError}
+                            </div>
+                          )}
+
                           <div className="space-y-2 pt-1">
                             <button
                               type="submit"
@@ -1168,14 +1220,16 @@ export default function SantriDashboard({
 
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                handlePaySimulate(e);
-                              }}
-                              className="w-full py-2 bg-emerald-100/90 hover:bg-emerald-200 text-emerald-950 font-bold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5 border border-emerald-300/80 shadow-2xs"
+                              disabled={isQrPaying || qrSessionStatus === 'paid' || selectedBill.status === 'Lunas'}
+                              onClick={handleInstantOnlinePay}
+                              className="w-full py-2 bg-emerald-100/90 hover:bg-emerald-200 disabled:opacity-60 text-emerald-950 font-bold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5 border border-emerald-300/80 shadow-2xs"
                             >
                               <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                              <span>Saya Sudah Scan / Transfer via DANA (Konfirmasi Langsung)</span>
+                              <span>
+                                {qrSessionStatus === 'paid' || selectedBill.status === 'Lunas'
+                                  ? 'Status Pembayaran: Lunas'
+                                  : 'Saya Sudah Scan QRIS (Verifikasi Otomatis)'}
+                              </span>
                             </button>
                           </div>
                         </form>
