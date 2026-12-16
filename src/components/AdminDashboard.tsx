@@ -41,6 +41,10 @@ import {
   pushAllPpdbToSupabase,
   deletePpdbFromSupabase,
   markLocalDataChanged,
+  isLocalDataRecentlyChanged,
+  safeSetLocalStorage,
+  isGraduatedOrEmptyLevel,
+  resolveStudentJenjang as computeStudentJenjang,
   syncNewsWithSupabase,
   syncAnnouncementsWithSupabase,
   syncStudentsWithSupabase,
@@ -1309,14 +1313,16 @@ export default function AdminDashboard({
     });
   }, [ppdbList, bills]);
 
-  // News Creation state
+  // News Creation/Edit state
+  const [editingNewsId, setEditingNewsId] = React.useState<string | null>(null);
   const [newNewsTitle, setNewNewsTitle] = React.useState('');
   const [newNewsCategory, setNewNewsCategory] = React.useState<'Kajian' | 'Kegiatan' | 'Prestasi' | 'Informasi'>('Informasi');
   const [newNewsExcerpt, setNewNewsExcerpt] = React.useState('');
   const [newNewsContent, setNewNewsContent] = React.useState('');
   const [newNewsImage, setNewNewsImage] = React.useState('https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&q=80&w=800');
 
-  // Announcement Creation state
+  // Announcement Creation/Edit state
+  const [editingAnnId, setEditingAnnId] = React.useState<string | null>(null);
   const [newAnnTitle, setNewAnnTitle] = React.useState('');
   const [newAnnContent, setNewAnnContent] = React.useState('');
   const [newAnnPriority, setNewAnnPriority] = React.useState<'low' | 'medium' | 'high'>('medium');
@@ -1366,12 +1372,18 @@ export default function AdminDashboard({
 
   const openEditStudent = (s: Student) => {
     const classParts = (s.class || '').split('•').map(p => p.trim());
-    const formal = s.classFormal || s.classSore || classParts[0] || (availableFormalClasses && availableFormalClasses[0]) || '';
-    const madrasah = s.classMadrasah || s.classPagi || classParts[1] || (availableMadrasahClasses && availableMadrasahClasses[0]) || '';
+    const formal = (s.classFormal !== undefined && s.classFormal !== '')
+      ? s.classFormal
+      : (s.classSore !== undefined && s.classSore !== '' ? s.classSore : (classParts[0] || '-'));
+    const madrasah = (s.classMadrasah !== undefined && s.classMadrasah !== '')
+      ? s.classMadrasah
+      : (s.classPagi !== undefined && s.classPagi !== '' ? s.classPagi : (classParts[1] || '-'));
+    const computedJenjang = computeStudentJenjang({ ...s, classFormal: formal, classMadrasah: madrasah });
     setEditStdClassFormal(formal);
     setEditStdClassMadrasah(madrasah);
     setEditingStudent({
       ...s,
+      jenjangPendidikan: computedJenjang,
       classFormal: formal,
       classSore: formal,
       classMadrasah: madrasah,
@@ -1533,7 +1545,7 @@ export default function AdminDashboard({
     setAlumniFormPhotoUrl(alumni.photoUrl || '');
   };
 
-  const handleSaveAlumni = (e: React.FormEvent) => {
+  const handleSaveAlumni = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!alumniFormName.trim()) {
       showAlert('danger', 'Nama lengkap alumni wajib diisi.');
@@ -1563,13 +1575,14 @@ export default function AdminDashboard({
         status: 'Alumni'
       };
 
+      markLocalDataChanged('alumni');
       setAlumniList(prev => {
         const next = prev.map(a => a.id === editingAlumni.id ? updated : a);
-        localStorage.setItem('pesantren_alumni', JSON.stringify(next));
+        safeSetLocalStorage('pesantren_alumni', next);
         return next;
       });
 
-      fetch('/api/alumni', {
+      await fetch('/api/alumni', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
@@ -1610,13 +1623,14 @@ export default function AdminDashboard({
       status: 'Alumni'
     };
 
+    markLocalDataChanged('alumni');
     setAlumniList(prev => {
       const next = [newAlumniObj, ...prev];
-      localStorage.setItem('pesantren_alumni', JSON.stringify(next));
+      safeSetLocalStorage('pesantren_alumni', next);
       return next;
     });
 
-    fetch('/api/alumni', {
+    await fetch('/api/alumni', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newAlumniObj)
@@ -1631,21 +1645,22 @@ export default function AdminDashboard({
     setIsAddAlumniModalOpen(false);
   };
 
-  const confirmDeleteAlumni = () => {
+  const confirmDeleteAlumni = async () => {
     if (!alumniToDelete) return;
     const target = alumniToDelete;
+    markIdAsDeleted('alumni', target.id);
+    markLocalDataChanged('alumni');
     setAlumniList(prev => {
       const next = prev.filter(a => a.id !== target.id);
-      localStorage.setItem('pesantren_alumni', JSON.stringify(next));
+      safeSetLocalStorage('pesantren_alumni', next);
       return next;
     });
 
-    fetch(`/api/alumni/${encodeURIComponent(target.id)}`, { method: 'DELETE' }).catch(console.error);
+    await fetch(`/api/alumni/${encodeURIComponent(target.id)}`, { method: 'DELETE' }).catch(console.error);
     deleteAlumniFromSupabase(target.id).catch(console.error);
-    markIdAsDeleted('alumni', target.id);
 
     logAdminActivity('HAPUS_ALUMNI', `Menghapus data alumni: ${target.fullName} (${target.alumniId || target.nis || '-'})`);
-    showAlert('success', `Data alumni "${target.fullName}" berhasil dihapus secara permanen dari server & Supabase.`);
+    showAlert('success', `Data alumni "${target.fullName}" berhasil dihapus secara permanen.`);
     setAlumniToDelete(null);
   };
 
@@ -1690,12 +1705,16 @@ export default function AdminDashboard({
   React.useEffect(() => {
     if (editingStudent) {
       const classParts = (editingStudent.class || '').split('•').map(p => p.trim());
-      const formal = editingStudent.classFormal || editingStudent.classSore || classParts[0] || (availableFormalClasses[0] || '');
-      const madrasah = editingStudent.classMadrasah || editingStudent.classPagi || classParts[1] || (availableMadrasahClasses[0] || '');
+      const formal = (editingStudent.classFormal !== undefined && editingStudent.classFormal !== '')
+        ? editingStudent.classFormal
+        : (editingStudent.classSore !== undefined && editingStudent.classSore !== '' ? editingStudent.classSore : (classParts[0] || '-'));
+      const madrasah = (editingStudent.classMadrasah !== undefined && editingStudent.classMadrasah !== '')
+        ? editingStudent.classMadrasah
+        : (editingStudent.classPagi !== undefined && editingStudent.classPagi !== '' ? editingStudent.classPagi : (classParts[1] || '-'));
       setEditStdClassFormal(formal);
       setEditStdClassMadrasah(madrasah);
     }
-  }, [editingStudent?.id, availableFormalClasses, availableMadrasahClasses]);
+  }, [editingStudent?.id]);
 
   // Bill creation state
   const [billRecipientType, setBillRecipientType] = React.useState<'single' | 'all'>('single');
@@ -1814,15 +1833,11 @@ export default function AdminDashboard({
     setSaveStatus('saving');
     try {
       // Auto-adjust PPDB open status based on end date
-      const finalSettings = autoAdjustPpdbSettings({ ...editSettings });
+      const finalSettings = autoAdjustPpdbSettings({ ...editSettings, updatedAt: Date.now() });
       setEditSettings(finalSettings);
       markLocalDataChanged('settings');
-      try {
-        localStorage.setItem('pesantren_settings_last_modified', Date.now().toString());
-        localStorage.setItem('pesantren_settings', JSON.stringify(finalSettings));
-      } catch (storageErr) {
-        console.warn('Gagal menulis settings ke localStorage (kuota penuh):', storageErr);
-      }
+      safeSetLocalStorage('pesantren_settings_last_modified', String(finalSettings.updatedAt || Date.now()));
+      safeSetLocalStorage('pesantren_settings', finalSettings);
 
       // Update parent state
       setSettings(finalSettings);
@@ -1878,19 +1893,19 @@ export default function AdminDashboard({
       orderIndex: (editSettings.customOfficials?.length || 0) + 1
     };
     const updated = [...(editSettings.customOfficials || []), newOfficial];
-    setEditSettings({ ...editSettings, customOfficials: updated });
-    setIsSettingsDirty(true);
+    const nextSettings = { ...editSettings, customOfficials: updated, updatedAt: Date.now() };
+    updateAndPersistSettings(nextSettings);
     setNewOfficialPosition('');
     setNewOfficialName('');
     setNewOfficialSignatureUrl('');
-    showAlert('success', `Pejabat "${newOfficial.name}" berhasil ditambahkan ke daftar!`);
+    showAlert('success', `Pejabat "${newOfficial.name}" berhasil ditambahkan dan disimpan!`);
   };
 
   const handleDeleteCustomOfficial = (id: string) => {
     const updated = (editSettings.customOfficials || []).filter(o => o.id !== id);
-    setEditSettings({ ...editSettings, customOfficials: updated });
-    setIsSettingsDirty(true);
-    showAlert('success', 'Pengurus telah dihapus dari daftar.');
+    const nextSettings = { ...editSettings, customOfficials: updated, updatedAt: Date.now() };
+    updateAndPersistSettings(nextSettings);
+    showAlert('success', 'Pengurus telah dihapus permanen dari daftar.');
   };
 
   // Staff account management state
@@ -2087,7 +2102,13 @@ export default function AdminDashboard({
     });
 
     if (anyChanged && finalUpdated.length > 0) {
-      localStorage.setItem('pesantren_staff_users', JSON.stringify(finalUpdated));
+      markLocalDataChanged('staff_users');
+      safeSetLocalStorage('pesantren_staff_users', finalUpdated);
+      fetch('/api/staff-users?replace=true', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(finalUpdated)
+      }).catch(() => {});
       setTimeout(() => {
         window.dispatchEvent(new Event('pesantren_staff_users_updated'));
       }, 0);
@@ -2099,16 +2120,18 @@ export default function AdminDashboard({
   const handleSavePengurus = async () => {
     setSaveStatus('saving');
     try {
-      const finalSettings = { ...editSettings };
-      localStorage.setItem('pesantren_settings', JSON.stringify(finalSettings));
+      const finalSettings = { ...editSettings, updatedAt: Date.now() };
+      markLocalDataChanged('settings');
+      safeSetLocalStorage('pesantren_settings_last_modified', String(finalSettings.updatedAt));
+      safeSetLocalStorage('pesantren_settings', finalSettings);
+      setEditSettings(finalSettings);
       setSettings(finalSettings);
       syncStaffConfigsWithSettings(finalSettings);
 
       // Sinkronkan nama pejabat langsung ke Persetujuan & Akun Pengurus
       syncOfficialsToStaffUsers(finalSettings);
       window.dispatchEvent(new CustomEvent('pesantren_settings_updated', { detail: finalSettings }));
-      window.dispatchEvent(new Event('pesantren_db_sync'));
-      fetch('/api/settings', {
+      await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(finalSettings)
@@ -2116,6 +2139,7 @@ export default function AdminDashboard({
       if (isSupabaseConfigured()) {
         await pushSettingsToSupabase(finalSettings);
       }
+      window.dispatchEvent(new Event('pesantren_db_sync'));
       setIsSettingsDirty(false);
       setSaveStatus('saved');
       showAlert('success', 'Daftar Pengurus yang Menjabat & Tanda Tangan berhasil disimpan dan disinkronkan ke Akun Pengurus!');
@@ -2799,22 +2823,22 @@ export default function AdminDashboard({
     return u.fullName || u.name || 'Pengurus Pesantren';
   }, [currentAdminName, settings.namaKeamanan, settings.namaKetertiban, settings.namaKesehatan, settings.namaBendaharaPutra, settings.namaBendahara, settings.namaAkademik, settings.customOfficials]);
 
-  const handleUpdateStaffName = (staffId: string, newName: string) => {
+  const handleUpdateStaffName = async (staffId: string, newName: string) => {
     if (!newName.trim()) return;
     const target = staffUsers.find(u => u.id === staffId);
     if (!target) return;
     const emailKey = (target.email || '').toLowerCase();
-    localStorage.setItem('staff_custom_name_' + emailKey, newName.trim());
+    safeSetLocalStorage('staff_custom_name_' + emailKey, newName.trim());
 
     if (target.role === 'admin' || emailKey === 'admin@alasyariyah.sch.id' || emailKey === 'muarifsamsul082@gmail.com') {
-      localStorage.setItem('admin_custom_name_' + emailKey, newName.trim());
-      localStorage.setItem('admin_custom_name_muarifsamsul082@gmail.com', newName.trim());
-      localStorage.setItem('admin_custom_name_admin@alasyariyah.sch.id', newName.trim());
+      safeSetLocalStorage('admin_custom_name_' + emailKey, newName.trim());
+      safeSetLocalStorage('admin_custom_name_muarifsamsul082@gmail.com', newName.trim());
+      safeSetLocalStorage('admin_custom_name_admin@alasyariyah.sch.id', newName.trim());
       try {
         const sess = JSON.parse(localStorage.getItem('pesantren_session') || '{}');
         sess.fullName = newName.trim();
         sess.roleName = newName.trim();
-        localStorage.setItem('pesantren_session', JSON.stringify(sess));
+        safeSetLocalStorage('pesantren_session', sess);
       } catch (e) {}
     }
 
@@ -2822,7 +2846,7 @@ export default function AdminDashboard({
       const configKey = `${target.role}_config`;
       try {
         const existing = JSON.parse(localStorage.getItem(configKey) || '{}');
-        localStorage.setItem(configKey, JSON.stringify({ ...existing, name: newName.trim() }));
+        safeSetLocalStorage(configKey, { ...existing, name: newName.trim() });
       } catch (e) {}
     }
     const updated = staffUsers.map(u => {
@@ -2831,30 +2855,31 @@ export default function AdminDashboard({
       }
       return u;
     });
+    markLocalDataChanged('staff_users');
     setStaffUsers(updated);
-    localStorage.setItem('pesantren_staff_users', JSON.stringify(updated));
-    window.dispatchEvent(new Event('pesantren_staff_users_updated'));
-    window.dispatchEvent(new Event('staff_configs_updated'));
-    window.dispatchEvent(new Event('pesantren_admin_name_updated'));
-    if (isSupabaseConfigured()) {
-      pushAllStaffUsersToSupabase(updated).catch(() => {});
-    }
-    if (target.role && ['keamanan', 'ketertiban', 'kesehatan'].includes(target.role)) {
-      fetch('/api/staff-configs', {
+    safeSetLocalStorage('pesantren_staff_users', updated);
+
+    const serverReqs: Promise<any>[] = [
+      fetch('/api/staff-users?replace=true', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role: target.role, config: { name: newName.trim() } })
-      }).catch(() => {});
+        body: JSON.stringify(updated)
+      }).catch(() => {})
+    ];
+
+    if (target.role && ['keamanan', 'ketertiban', 'kesehatan'].includes(target.role)) {
+      serverReqs.push(
+        fetch('/api/staff-configs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: target.role, config: { name: newName.trim() } })
+        }).catch(() => {})
+      );
     }
-    fetch('/api/staff-users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: staffId, email: emailKey, fullName: newName.trim(), name: newName.trim(), role: target.role })
-    }).catch(() => {});
 
     // Sinkronkan langsung ke settings dan editSettings (menu Daftar Pengurus & Tanda Tangan)
     const roleKey = (target.role || '').toLowerCase().trim();
-    let updatedSettings = { ...editSettings };
+    let updatedSettings: PortalSettings = { ...editSettings, updatedAt: Date.now() };
     let didUpdateSettings = false;
     if (roleKey === 'keamanan' || roleKey.includes('kamtib')) {
       updatedSettings.namaKeamanan = newName.trim(); didUpdateSettings = true;
@@ -2876,12 +2901,33 @@ export default function AdminDashboard({
       updatedSettings.namaPengasuh = newName.trim(); didUpdateSettings = true;
     }
     if (didUpdateSettings) {
+      markLocalDataChanged('settings');
       setEditSettings(updatedSettings);
       setSettings(updatedSettings);
-      localStorage.setItem('pesantren_settings', JSON.stringify(updatedSettings));
-      window.dispatchEvent(new CustomEvent('pesantren_settings_updated', { detail: updatedSettings }));
+      safeSetLocalStorage('pesantren_settings_last_modified', String(updatedSettings.updatedAt));
+      safeSetLocalStorage('pesantren_settings', updatedSettings);
+      serverReqs.push(
+        fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedSettings)
+        }).catch(() => {})
+      );
       if (isSupabaseConfigured()) pushSettingsToSupabase(updatedSettings).catch(() => {});
     }
+
+    if (isSupabaseConfigured()) {
+      pushAllStaffUsersToSupabase(updated).catch(() => {});
+    }
+    await Promise.allSettled(serverReqs);
+
+    window.dispatchEvent(new Event('pesantren_staff_users_updated'));
+    window.dispatchEvent(new Event('staff_configs_updated'));
+    window.dispatchEvent(new Event('pesantren_admin_name_updated'));
+    if (didUpdateSettings) {
+      window.dispatchEvent(new CustomEvent('pesantren_settings_updated', { detail: updatedSettings }));
+    }
+    window.dispatchEvent(new Event('pesantren_db_sync'));
 
     showAlert('success', `Nama pengurus berhasil diperbarui menjadi "${newName.trim()}" dan disinkronkan ke Daftar Pengurus!`);
   };
@@ -2889,10 +2935,15 @@ export default function AdminDashboard({
   // Otomatis sinkronkan nama pengurus dari menu Daftar Pengurus ke menu Persetujuan & Akun Pengurus
   React.useEffect(() => {
     if (!settings) return;
+    if (isLocalDataRecentlyChanged('staff_users', 15000)) return;
+    const deletedStaffIds = getDeletedIdsSet('staff_users');
 
     setStaffUsers(prev => {
       let changed = false;
-      const updated = prev.map(u => {
+      const filteredPrev = prev.filter(u => u && !deletedStaffIds.has(u.id));
+      if (filteredPrev.length !== prev.length) changed = true;
+
+      const updated = filteredPrev.map(u => {
         const r = (u.role || '').toLowerCase().trim();
         let targetName: string | undefined = undefined;
 
@@ -2925,7 +2976,7 @@ export default function AdminDashboard({
           changed = true;
           const emailKey = (u.email || '').toLowerCase();
           if (emailKey) {
-            localStorage.setItem('staff_custom_name_' + emailKey, targetName);
+            safeSetLocalStorage('staff_custom_name_' + emailKey, targetName);
           }
           return { ...u, fullName: targetName, name: targetName };
         }
@@ -2933,7 +2984,7 @@ export default function AdminDashboard({
       });
 
       if (changed) {
-        localStorage.setItem('pesantren_staff_users', JSON.stringify(updated));
+        safeSetLocalStorage('pesantren_staff_users', updated);
         setTimeout(() => {
           window.dispatchEvent(new Event('pesantren_staff_users_updated'));
         }, 0);
@@ -3004,7 +3055,7 @@ export default function AdminDashboard({
     setTimeout(() => setAlert(null), 4000);
   };
 
-  const handleRegisterStaff = (e: React.FormEvent) => {
+  const handleRegisterStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStaffName.trim() || !newStaffEmail.trim()) {
       showAlert('danger', 'Harap lengkapi Nama Lengkap dan Email Pengurus!');
@@ -3023,6 +3074,7 @@ export default function AdminDashboard({
     const newStaff = {
       id: `usr-${Date.now()}`,
       fullName: newStaffName.trim(),
+      name: newStaffName.trim(),
       email: newStaffEmail.trim().toLowerCase(),
       role: newStaffRole,
       isConfirmed: true,
@@ -3030,10 +3082,10 @@ export default function AdminDashboard({
       tempPassword: generatedPassword
     };
 
+    markLocalDataChanged('staff_users');
     const updatedStaff = [...staffUsers, newStaff];
     setStaffUsers(updatedStaff);
-    localStorage.setItem('pesantren_staff_users', JSON.stringify(updatedStaff));
-    window.dispatchEvent(new Event('pesantren_staff_users_updated'));
+    safeSetLocalStorage('pesantren_staff_users', updatedStaff);
 
     // Directly open credential notification popup modal
     setStaffCredentialNotification({
@@ -3055,9 +3107,17 @@ export default function AdminDashboard({
 
     logAdminActivity('TAMBAH_AKUN_PENGURUS', `Mendaftarkan akun pengurus baru: ${newStaff.fullName} (${newStaff.role.toUpperCase()})`, newStaff.id, newStaff.fullName);
 
+    const serverReqs: Promise<any>[] = [
+      fetch('/api/staff-users?replace=true', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedStaff)
+      }).catch(() => {})
+    ];
+
     // Langsung sinkronkan ke menu Daftar Pengurus & Tanda Tangan jika sesuai jabatan
     const rKey = (newStaff.role || '').toLowerCase().trim();
-    let regSettings = { ...editSettings };
+    let regSettings: PortalSettings = { ...editSettings, updatedAt: Date.now() };
     let didSync = false;
     if (rKey === 'keamanan' || rKey.includes('kamtib')) {
       regSettings.namaKeamanan = newStaff.fullName; didSync = true;
@@ -3078,12 +3138,31 @@ export default function AdminDashboard({
       regSettings.namaKetuaPcsb = newStaff.fullName; didSync = true;
     }
     if (didSync) {
+      markLocalDataChanged('settings');
       setEditSettings(regSettings);
       setSettings(regSettings);
-      localStorage.setItem('pesantren_settings', JSON.stringify(regSettings));
-      window.dispatchEvent(new CustomEvent('pesantren_settings_updated', { detail: regSettings }));
+      safeSetLocalStorage('pesantren_settings_last_modified', String(regSettings.updatedAt));
+      safeSetLocalStorage('pesantren_settings', regSettings);
+      serverReqs.push(
+        fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(regSettings)
+        }).catch(() => {})
+      );
       if (isSupabaseConfigured()) pushSettingsToSupabase(regSettings).catch(() => {});
     }
+
+    if (isSupabaseConfigured()) {
+      pushAllStaffUsersToSupabase(updatedStaff).catch(() => {});
+    }
+    await Promise.allSettled(serverReqs);
+
+    window.dispatchEvent(new Event('pesantren_staff_users_updated'));
+    if (didSync) {
+      window.dispatchEvent(new CustomEvent('pesantren_settings_updated', { detail: regSettings }));
+    }
+    window.dispatchEvent(new Event('pesantren_db_sync'));
 
     setNewStaffName('');
     setNewStaffEmail('');
@@ -3099,18 +3178,23 @@ export default function AdminDashboard({
   const handleDeleteStaff = async (id: string) => {
     markIdAsDeleted('staff_users', id);
     markLocalDataChanged('staff_users');
-    setStaffUsers(prev => {
-      const next = prev.filter(u => u.id !== id);
-      try {
-        localStorage.setItem('pesantren_staff_users', JSON.stringify(next));
-      } catch (e) {}
-      return next;
-    });
+    const nextStaff = staffUsers.filter(u => u.id !== id);
+    setStaffUsers(nextStaff);
+    safeSetLocalStorage('pesantren_staff_users', nextStaff);
+
+    await Promise.allSettled([
+      fetch(`/api/staff-users/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {}),
+      fetch('/api/staff-users?replace=true', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextStaff)
+      }).catch(() => {}),
+      deleteStaffUserFromSupabase(id).catch(console.error)
+    ]);
+
     window.dispatchEvent(new Event('pesantren_staff_users_updated'));
-    if (isSupabaseConfigured()) {
-      await deleteStaffUserFromSupabase(id).catch(console.error);
-    }
-    showAlert('success', 'Akun pengurus berhasil dihapus.');
+    window.dispatchEvent(new Event('pesantren_db_sync'));
+    showAlert('success', 'Akun pengurus berhasil dihapus secara permanen.');
   };
 
   const exportPpdbToExcel = () => {
@@ -3485,32 +3569,65 @@ export default function AdminDashboard({
     showAlert('success', `Data alumni (${effectiveAlumniExport.length} alumni terpisah dari santri aktif) berhasil diekspor ke Excel!`);
   };
 
-  // Add News
-  const handleAddNews = (e: React.FormEvent) => {
+  // Add or Edit News
+  const handleAddNews = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNewsTitle || !newNewsContent) {
+    if (!newNewsTitle.trim() || !newNewsContent.trim()) {
       showAlert('danger', 'Judul dan isi berita wajib diisi.');
       return;
     }
-    const added: News = {
-      id: `news-${Date.now()}`,
-      title: newNewsTitle,
-      excerpt: newNewsExcerpt || newNewsContent.substring(0, 100) + '...',
-      content: newNewsContent,
-      category: newNewsCategory,
-      image: newNewsImage,
-      date: new Date().toISOString().split('T')[0],
-      author: 'Admin Pesantren'
-    };
-    const updatedNews = [added, ...news];
-    setNews(updatedNews);
-    localStorage.setItem('pesantren_news', JSON.stringify(updatedNews));
     markLocalDataChanged('news');
-    if (isSupabaseConfigured()) {
-      pushNewsToSupabase(added).catch(err => console.error('Cloud push news error:', err));
+    if (editingNewsId) {
+      const existing = news.find(n => n.id === editingNewsId);
+      const updatedItem: News = {
+        id: editingNewsId,
+        title: newNewsTitle.trim(),
+        excerpt: newNewsExcerpt.trim() || newNewsContent.trim().substring(0, 100) + '...',
+        content: newNewsContent.trim(),
+        category: newNewsCategory,
+        image: newNewsImage,
+        date: existing?.date || new Date().toISOString().split('T')[0],
+        author: existing?.author || 'Admin Pesantren'
+      };
+      const updatedNews = news.map(n => n.id === editingNewsId ? updatedItem : n);
+      setNews(updatedNews);
+      safeSetLocalStorage('pesantren_news', updatedNews);
+      await fetch('/api/news', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedNews)
+      }).catch(err => console.warn('Server update news error:', err));
+      if (isSupabaseConfigured()) {
+        pushNewsToSupabase(updatedItem).catch(err => console.error('Cloud push news error:', err));
+      }
+      window.dispatchEvent(new Event('pesantren_db_sync'));
+      showAlert('success', 'Perubahan berita berhasil disimpan!');
+      setEditingNewsId(null);
+    } else {
+      const added: News = {
+        id: `news-${Date.now()}`,
+        title: newNewsTitle.trim(),
+        excerpt: newNewsExcerpt.trim() || newNewsContent.trim().substring(0, 100) + '...',
+        content: newNewsContent.trim(),
+        category: newNewsCategory,
+        image: newNewsImage,
+        date: new Date().toISOString().split('T')[0],
+        author: 'Admin Pesantren'
+      };
+      const updatedNews = [added, ...news];
+      setNews(updatedNews);
+      safeSetLocalStorage('pesantren_news', updatedNews);
+      await fetch('/api/news', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedNews)
+      }).catch(err => console.warn('Server push news error:', err));
+      if (isSupabaseConfigured()) {
+        pushNewsToSupabase(added).catch(err => console.error('Cloud push news error:', err));
+      }
+      window.dispatchEvent(new Event('pesantren_db_sync'));
+      showAlert('success', 'Berita berhasil diterbitkan!');
     }
-    window.dispatchEvent(new Event('pesantren_db_sync'));
-    showAlert('success', 'Berita berhasil diterbitkan!');
     setNewNewsTitle('');
     setNewNewsExcerpt('');
     setNewNewsContent('');
@@ -3526,8 +3643,8 @@ export default function AdminDashboard({
         markLocalDataChanged('news');
         const updatedNews = news.filter(n => n.id !== id);
         setNews(updatedNews);
-        localStorage.setItem('pesantren_news', JSON.stringify(updatedNews));
-        fetch(`/api/news/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+        safeSetLocalStorage('pesantren_news', updatedNews);
+        await fetch(`/api/news/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
         if (isSupabaseConfigured()) {
           await deleteNewsFromSupabase(id).catch(err => console.error('Cloud delete news error:', err));
         }
@@ -3537,30 +3654,61 @@ export default function AdminDashboard({
     );
   };
 
-  // Add Announcement
-  const handleAddAnn = (e: React.FormEvent) => {
+  // Add or Edit Announcement
+  const handleAddAnn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAnnTitle || !newAnnContent) {
+    if (!newAnnTitle.trim() || !newAnnContent.trim()) {
       showAlert('danger', 'Judul dan konten pengumuman wajib diisi.');
       return;
     }
-    const added: Announcement = {
-      id: `ann-${Date.now()}`,
-      title: newAnnTitle,
-      content: newAnnContent,
-      priority: newAnnPriority,
-      targetRole: newAnnTarget,
-      date: new Date().toISOString().split('T')[0]
-    };
-    const updatedAnn = [added, ...announcements];
-    setAnnouncements(updatedAnn);
-    localStorage.setItem('pesantren_announcements', JSON.stringify(updatedAnn));
     markLocalDataChanged('announcements');
-    if (isSupabaseConfigured()) {
-      pushAnnouncementToSupabase(added).catch(err => console.error('Cloud push ann error:', err));
+    if (editingAnnId) {
+      const existing = announcements.find(a => a.id === editingAnnId);
+      const updatedItem: Announcement = {
+        id: editingAnnId,
+        title: newAnnTitle.trim(),
+        content: newAnnContent.trim(),
+        priority: newAnnPriority,
+        targetRole: newAnnTarget,
+        date: existing?.date || new Date().toISOString().split('T')[0]
+      };
+      const updatedAnn = announcements.map(a => a.id === editingAnnId ? updatedItem : a);
+      setAnnouncements(updatedAnn);
+      safeSetLocalStorage('pesantren_announcements', updatedAnn);
+      await fetch('/api/announcements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedAnn)
+      }).catch(err => console.warn('Server update ann error:', err));
+      if (isSupabaseConfigured()) {
+        pushAnnouncementToSupabase(updatedItem).catch(err => console.error('Cloud push ann error:', err));
+      }
+      window.dispatchEvent(new Event('pesantren_db_sync'));
+      showAlert('success', 'Perubahan pengumuman berhasil disimpan!');
+      setEditingAnnId(null);
+    } else {
+      const added: Announcement = {
+        id: `ann-${Date.now()}`,
+        title: newAnnTitle.trim(),
+        content: newAnnContent.trim(),
+        priority: newAnnPriority,
+        targetRole: newAnnTarget,
+        date: new Date().toISOString().split('T')[0]
+      };
+      const updatedAnn = [added, ...announcements];
+      setAnnouncements(updatedAnn);
+      safeSetLocalStorage('pesantren_announcements', updatedAnn);
+      await fetch('/api/announcements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedAnn)
+      }).catch(err => console.warn('Server push ann error:', err));
+      if (isSupabaseConfigured()) {
+        pushAnnouncementToSupabase(added).catch(err => console.error('Cloud push ann error:', err));
+      }
+      window.dispatchEvent(new Event('pesantren_db_sync'));
+      showAlert('success', 'Pengumuman baru berhasil diterbitkan!');
     }
-    window.dispatchEvent(new Event('pesantren_db_sync'));
-    showAlert('success', 'Pengumuman baru berhasil diterbitkan!');
     setNewAnnTitle('');
     setNewAnnContent('');
   };
@@ -3575,8 +3723,8 @@ export default function AdminDashboard({
         markLocalDataChanged('announcements');
         const updatedAnn = announcements.filter(a => a.id !== id);
         setAnnouncements(updatedAnn);
-        localStorage.setItem('pesantren_announcements', JSON.stringify(updatedAnn));
-        fetch(`/api/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+        safeSetLocalStorage('pesantren_announcements', updatedAnn);
+        await fetch(`/api/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
         if (isSupabaseConfigured()) {
           await deleteAnnouncementFromSupabase(id).catch(err => console.error('Cloud delete ann error:', err));
         }
@@ -3850,7 +3998,7 @@ export default function AdminDashboard({
   };
 
   // Add Manual Student
-  const handleAddStudent = (e: React.FormEvent) => {
+  const handleAddStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStdName) {
       showAlert('danger', 'Nama Lengkap wajib diisi.');
@@ -3888,20 +4036,28 @@ export default function AdminDashboard({
 
     const finalClassFormal = newStdJenjang === 'Madrasah saja'
       ? (newStdClassFormal || '-')
-      : (newStdClassFormal && newStdClassFormal !== '-' ? newStdClassFormal : (newStdJenjang === 'Madrasah + SMA' ? 'X MA Formal' : 'VII SMP Formal'));
+      : (newStdClassFormal && newStdClassFormal !== '-' ? newStdClassFormal : (String(newStdJenjang).includes('SMA') ? 'X MA Formal' : 'VII SMP Formal'));
     const finalClassMadrasah = newStdClassMadrasah || '-';
+    const computedJenjang = computeStudentJenjang({
+      classFormal: finalClassFormal,
+      classMadrasah: finalClassMadrasah,
+      jenjangPendidikan: newStdJenjang
+    });
+    const finalCompositeClass = (!isGraduatedOrEmptyLevel(finalClassFormal) && !isGraduatedOrEmptyLevel(finalClassMadrasah))
+      ? `${finalClassFormal} • ${finalClassMadrasah}`
+      : (!isGraduatedOrEmptyLevel(finalClassMadrasah) ? finalClassMadrasah : (!isGraduatedOrEmptyLevel(finalClassFormal) ? finalClassFormal : '-'));
 
     const added: Student = {
       id: `std-${Date.now()}`,
       nis: generatedNis,
       fullName: newStdName.trim(),
       gender: newStdGender,
-      jenjangPendidikan: newStdJenjang,
+      jenjangPendidikan: computedJenjang,
       classFormal: finalClassFormal,
       classMadrasah: finalClassMadrasah,
       classPagi: finalClassMadrasah,
       classSore: finalClassFormal,
-      class: `${finalClassFormal} • ${finalClassMadrasah}`,
+      class: finalCompositeClass,
       kamar: newStdKamar || 'Luar Pondok',
       parentName: newStdParent,
       parentPhone: newStdPhone,
@@ -3929,14 +4085,10 @@ export default function AdminDashboard({
     }
 
     const updatedStudentsList = [added, ...students];
-    setStudents(updatedStudentsList);
-    try {
-      localStorage.setItem('pesantren_students', JSON.stringify(updatedStudentsList));
-    } catch (storageErr) {
-      console.warn('Gagal menulis santri ke localStorage:', storageErr);
-    }
     markLocalDataChanged('students');
-    fetch('/api/students', {
+    setStudents(updatedStudentsList);
+    safeSetLocalStorage('pesantren_students', updatedStudentsList);
+    await fetch('/api/students', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updatedStudentsList)
@@ -3944,9 +4096,7 @@ export default function AdminDashboard({
     if (isSupabaseConfigured()) {
       pushStudentToSupabase(added).catch(err => console.error('Cloud push student error:', err));
     }
-    setTimeout(() => {
-      window.dispatchEvent(new Event('pesantren_db_sync'));
-    }, 0);
+    window.dispatchEvent(new Event('pesantren_db_sync'));
 
     logAdminActivity(
       'DAFTAR_MANUAL',
@@ -3974,7 +4124,7 @@ export default function AdminDashboard({
     setNewStdHealthHistory('Sehat');
     setNewStdKamar((rooms || []).find(r => r && r.gender === 'Laki-laki')?.name || '');
     setNewStdJenjang('Madrasah saja');
-    setNewStdClassFormal(availableFormalClasses[0] || '');
+    setNewStdClassFormal('-');
     setNewStdClassMadrasah(availableMadrasahClasses[0] || '');
   };
 
@@ -4347,22 +4497,22 @@ export default function AdminDashboard({
       `Yakin ingin menghapus tagihan milik ${studentName || 'santri'} sebesar Rp ${(Number(amount) || 0).toLocaleString('id-ID')} ini? Tindakan ini bersifat permanen.`,
       async () => {
         try {
-          const updated = (bills || []).filter(bill => bill && bill.id !== billId);
-          setBills(updated);
-          localStorage.setItem('pesantren_bills', JSON.stringify(updated));
-          
           markIdAsDeleted('bills', billId);
           markLocalDataChanged('bills');
+          const updated = (bills || []).filter(bill => bill && bill.id !== billId);
+          setBills(updated);
+          safeSetLocalStorage('pesantren_bills', updated);
 
-          // Sync deletion with server backend
-          fetch(`/api/bills/${encodeURIComponent(billId)}`, { method: 'DELETE' }).catch(() => {});
-          fetch('/api/bills', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(updated)
-          }).catch(err => console.error('Server bills delete sync error:', err));
-
-          await deleteBillFromSupabase(billId).catch(err => console.error('Cloud delete bill error:', err));
+          // Sync deletion with server backend & Supabase BEFORE dispatching sync
+          await Promise.allSettled([
+            fetch(`/api/bills/${encodeURIComponent(billId)}`, { method: 'DELETE' }).catch(() => {}),
+            fetch('/api/bills', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(updated)
+            }).catch(err => console.error('Server bills delete sync error:', err)),
+            deleteBillFromSupabase(billId).catch(err => console.error('Cloud delete bill error:', err))
+          ]);
           
           window.dispatchEvent(new Event('pesantren_db_sync'));
           logAdminActivity('HAPUS_TAGIHAN', `Menghapus tagihan santri ${studentName || '-'}`);
@@ -4376,23 +4526,24 @@ export default function AdminDashboard({
   };
 
   // Save Portal Settings
-    // Helper to immediately update and persist settings across local, server & cloud
+  // Helper to immediately update and persist settings across local, server & cloud
   const updateAndPersistSettings = (newSettings: PortalSettings) => {
-    setSettings(newSettings);
-    setEditSettings(newSettings);
-    localStorage.setItem('pesantren_settings', JSON.stringify(newSettings));
-    localStorage.setItem('pesantren_settings_last_modified', String(Date.now()));
+    const stamped = { ...newSettings, updatedAt: newSettings.updatedAt || Date.now() };
     markLocalDataChanged('settings');
+    setSettings(stamped);
+    setEditSettings(stamped);
+    safeSetLocalStorage('pesantren_settings_last_modified', String(stamped.updatedAt));
+    safeSetLocalStorage('pesantren_settings', stamped);
 
     // Immediately push to /api/settings server storage so background polling doesn't overwrite
     fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newSettings)
+      body: JSON.stringify(stamped)
     }).catch(err => console.error('Server auto-save settings error:', err));
 
     if (isSupabaseConfigured()) {
-      pushSettingsToSupabase(newSettings).catch(err => console.error('Cloud auto-save settings error:', err));
+      pushSettingsToSupabase(stamped).catch(err => console.error('Cloud auto-save settings error:', err));
     }
     window.dispatchEvent(new Event('pesantren_settings_updated'));
   };
@@ -4403,13 +4554,11 @@ export default function AdminDashboard({
       ...editSettings,
       updatedAt: Date.now()
     });
+    markLocalDataChanged('settings');
     setEditSettings(finalSettings);
     setSettings(finalSettings);
-    markLocalDataChanged('settings');
-    try {
-      localStorage.setItem('pesantren_settings_last_modified', String(finalSettings.updatedAt));
-      localStorage.setItem('pesantren_settings', JSON.stringify(finalSettings));
-    } catch {}
+    safeSetLocalStorage('pesantren_settings_last_modified', String(finalSettings.updatedAt));
+    safeSetLocalStorage('pesantren_settings', finalSettings);
 
     await fetch('/api/settings', {
       method: 'POST',
@@ -4419,19 +4568,26 @@ export default function AdminDashboard({
     if (isSupabaseConfigured()) {
       pushSettingsToSupabase(finalSettings).catch(err => console.error('Cloud save settings error:', err));
     }
-    window.dispatchEvent(new Event('pesantren_settings_updated'));
-    window.dispatchEvent(new Event('pesantren_db_sync'));
 
     // Keep staffUsers in sync with setting names
     const updatedStaffUsers = staffUsers.map(u => {
-      if (u.role === 'keamanan' && editSettings.namaKeamanan) return { ...u, fullName: editSettings.namaKeamanan };
-      if (u.role === 'ketertiban' && editSettings.namaKetertiban) return { ...u, fullName: editSettings.namaKetertiban };
-      if (u.role === 'kesehatan' && editSettings.namaKesehatan) return { ...u, fullName: editSettings.namaKesehatan };
+      if (u.role === 'keamanan' && editSettings.namaKeamanan) return { ...u, fullName: editSettings.namaKeamanan, name: editSettings.namaKeamanan };
+      if (u.role === 'ketertiban' && editSettings.namaKetertiban) return { ...u, fullName: editSettings.namaKetertiban, name: editSettings.namaKetertiban };
+      if (u.role === 'kesehatan' && editSettings.namaKesehatan) return { ...u, fullName: editSettings.namaKesehatan, name: editSettings.namaKesehatan };
       return u;
     });
+    markLocalDataChanged('staff_users');
     setStaffUsers(updatedStaffUsers);
-    localStorage.setItem('pesantren_staff_users', JSON.stringify(updatedStaffUsers));
+    safeSetLocalStorage('pesantren_staff_users', updatedStaffUsers);
+    await fetch('/api/staff-users?replace=true', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatedStaffUsers)
+    }).catch(() => {});
+
+    window.dispatchEvent(new Event('pesantren_settings_updated'));
     window.dispatchEvent(new Event('pesantren_staff_users_updated'));
+    window.dispatchEvent(new Event('pesantren_db_sync'));
     showAlert('success', 'Informasi Portal Pesantren & Pengaturan Pengurus berhasil diperbarui!');
   };
 
@@ -4663,11 +4819,7 @@ export default function AdminDashboard({
   };
 
   const resolveStudentJenjang = (s: Student): string => {
-    if (s.jenjangPendidikan) return s.jenjangPendidikan;
-    const f = (s.classFormal || s.classSore || '').toUpperCase();
-    if (/SMP|MTS/.test(f)) return 'Madrasah + SMP';
-    if (/SMA|MA/.test(f)) return 'Madrasah + SMA';
-    return 'Madrasah saja';
+    return computeStudentJenjang(s);
   };
 
   // Filter students or PPDB based on search and filters
@@ -4821,11 +4973,13 @@ export default function AdminDashboard({
   const [eventCategory, setEventCategory] = React.useState<'ujian' | 'libur' | 'kegiatan' | 'ppdb'>('kegiatan');
   const [eventLocation, setEventLocation] = React.useState('');
 
-  const handleSaveEvent = (e: React.FormEvent) => {
+  const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!eventTitle.trim()) return;
 
+    markLocalDataChanged('events');
     let savedEvt: AcademicEvent;
+    let updatedEvents: AcademicEvent[];
     if (editingEventId) {
       const currentEvt = events.find(e => e.id === editingEventId);
       savedEvt = {
@@ -4838,15 +4992,12 @@ export default function AdminDashboard({
         location: eventLocation,
         confirmed: currentEvt?.confirmed ?? false
       };
-      const updatedEvents = events.map(evt => evt.id === editingEventId ? savedEvt : evt);
+      updatedEvents = events.map(evt => evt.id === editingEventId ? savedEvt : evt);
       setEvents(updatedEvents);
-      localStorage.setItem('pesantren_events', JSON.stringify(updatedEvents));
-      markLocalDataChanged('events');
-      if (isSupabaseConfigured()) {
-        pushEventToSupabase(savedEvt).catch(err => console.error('Cloud push event error:', err));
-      }
+      safeSetLocalStorage('pesantren_events', updatedEvents);
       logAdminActivity('Edit Agenda', `Mengubah agenda: ${eventTitle}`);
       setEditingEventId(null);
+      showAlert('success', `Agenda "${eventTitle}" berhasil diperbarui!`);
     } else {
       savedEvt = {
         id: `evt-${Date.now()}`,
@@ -4858,14 +5009,21 @@ export default function AdminDashboard({
         location: eventLocation,
         confirmed: false
       };
-      const updatedEvents = [...events, savedEvt];
+      updatedEvents = [...events, savedEvt];
       setEvents(updatedEvents);
-      localStorage.setItem('pesantren_events', JSON.stringify(updatedEvents));
-      markLocalDataChanged('events');
-      if (isSupabaseConfigured()) {
-        pushEventToSupabase(savedEvt).catch(err => console.error('Cloud push event error:', err));
-      }
+      safeSetLocalStorage('pesantren_events', updatedEvents);
       logAdminActivity('Tambah Agenda', `Menambahkan agenda baru: ${eventTitle}`);
+      showAlert('success', `Agenda "${eventTitle}" berhasil ditambahkan!`);
+    }
+
+    await fetch('/api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatedEvents)
+    }).catch(() => {});
+
+    if (isSupabaseConfigured()) {
+      pushEventToSupabase(savedEvt).catch(err => console.error('Cloud push event error:', err));
     }
     window.dispatchEvent(new Event('pesantren_db_sync'));
 
@@ -4899,17 +5057,20 @@ export default function AdminDashboard({
         markLocalDataChanged('events');
         const updatedEvents = events.filter(evt => evt.id !== id);
         setEvents(updatedEvents);
-        localStorage.setItem('pesantren_events', JSON.stringify(updatedEvents));
+        safeSetLocalStorage('pesantren_events', updatedEvents);
+        await fetch(`/api/events/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
         if (isSupabaseConfigured()) {
           await deleteEventFromSupabase(id).catch(err => console.error('Cloud delete event error:', err));
         }
         window.dispatchEvent(new Event('pesantren_db_sync'));
         logAdminActivity('Hapus Agenda', `Menghapus agenda: ${target.title}`);
+        showAlert('success', `Agenda "${target.title}" berhasil dihapus.`);
       }
     );
   };
 
-  const handleToggleConfirmMonth = (monthIdx: number, year: number) => {
+  const handleToggleConfirmMonth = async (monthIdx: number, year: number) => {
+    markLocalDataChanged('events');
     const updatedEvents = events.map(evt => {
       const start = new Date(evt.startDate);
       if (start.getMonth() === monthIdx && start.getFullYear() === year) {
@@ -4918,8 +5079,12 @@ export default function AdminDashboard({
       return evt;
     });
     setEvents(updatedEvents);
-    localStorage.setItem('pesantren_events', JSON.stringify(updatedEvents));
-    markLocalDataChanged('events');
+    safeSetLocalStorage('pesantren_events', updatedEvents);
+    await fetch('/api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatedEvents)
+    }).catch(() => {});
     if (isSupabaseConfigured()) {
       pushAllEventsToSupabase(updatedEvents).catch(err => console.error('Cloud push confirmed events error:', err));
     }
@@ -4927,7 +5092,8 @@ export default function AdminDashboard({
     logAdminActivity('Konfirmasi Agenda', `Mengonfirmasi seluruh agenda bulan ${MONTH_NAMES_AGENDA[monthIdx]} ${year}`);
   };
 
-  const handleUnconfirmMonth = (monthIdx: number, year: number) => {
+  const handleUnconfirmMonth = async (monthIdx: number, year: number) => {
+    markLocalDataChanged('events');
     const updatedEvents = events.map(evt => {
       const start = new Date(evt.startDate);
       if (start.getMonth() === monthIdx && start.getFullYear() === year) {
@@ -4936,8 +5102,12 @@ export default function AdminDashboard({
       return evt;
     });
     setEvents(updatedEvents);
-    localStorage.setItem('pesantren_events', JSON.stringify(updatedEvents));
-    markLocalDataChanged('events');
+    safeSetLocalStorage('pesantren_events', updatedEvents);
+    await fetch('/api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatedEvents)
+    }).catch(() => {});
     if (isSupabaseConfigured()) {
       pushAllEventsToSupabase(updatedEvents).catch(err => console.error('Cloud push unconfirmed events error:', err));
     }
@@ -6002,7 +6172,25 @@ export default function AdminDashboard({
                 </h3>
 
                 <form onSubmit={handleAddNews} className="space-y-3 bg-emerald-50/40 p-4 rounded-xl border border-emerald-100">
-                  <span className="text-[10px] uppercase font-bold text-emerald-800 block">Tulis Berita Baru</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] uppercase font-bold text-emerald-800 block">
+                      {editingNewsId ? 'Edit Berita' : 'Tulis Berita Baru'}
+                    </span>
+                    {editingNewsId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingNewsId(null);
+                          setNewNewsTitle('');
+                          setNewNewsExcerpt('');
+                          setNewNewsContent('');
+                        }}
+                        className="text-[10px] font-bold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                      >
+                        Batal Edit
+                      </button>
+                    )}
+                  </div>
                   <div>
                     <label className="text-xs font-medium text-gray-600 block mb-0.5">Judul Berita</label>
                     <input
@@ -6088,10 +6276,10 @@ export default function AdminDashboard({
 
                   <button
                     type="submit"
-                    className="w-full py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1"
+                    className="w-full py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    Terbitkan Berita
+                    {editingNewsId ? <Save className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                    {editingNewsId ? 'Simpan Perubahan Berita' : 'Terbitkan Berita'}
                   </button>
                 </form>
 
@@ -6104,13 +6292,31 @@ export default function AdminDashboard({
                         <span className="font-semibold text-gray-900 text-sm block md:inline mt-1 md:mt-0">{n.title}</span>
                         <div className="text-gray-400 text-[10px] mt-0.5 font-mono">Diterbitkan: {n.date} oleh {n.author}</div>
                       </div>
-                      <button
-                        onClick={() => handleDeleteNews(n.id)}
-                        className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition shrink-0"
-                        title="Hapus Berita"
-                      >
-                        <Trash className="h-4 w-4" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingNewsId(n.id);
+                            setNewNewsTitle(n.title);
+                            setNewNewsCategory((n.category as any) || 'Informasi');
+                            setNewNewsExcerpt(n.excerpt || '');
+                            setNewNewsContent(n.content || '');
+                            if (n.image) setNewNewsImage(n.image);
+                          }}
+                          className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg transition cursor-pointer"
+                          title="Edit Berita"
+                        >
+                          <Edit className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteNews(n.id)}
+                          className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition cursor-pointer"
+                          title="Hapus Berita"
+                        >
+                          <Trash className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -6124,7 +6330,24 @@ export default function AdminDashboard({
                 </h3>
 
                 <form onSubmit={handleAddAnn} className="space-y-3 bg-amber-50/40 p-4 rounded-xl border border-amber-100">
-                  <span className="text-[10px] uppercase font-bold text-amber-800 block">Tulis Pengumuman Baru</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] uppercase font-bold text-amber-800 block">
+                      {editingAnnId ? 'Edit Pengumuman' : 'Tulis Pengumuman Baru'}
+                    </span>
+                    {editingAnnId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingAnnId(null);
+                          setNewAnnTitle('');
+                          setNewAnnContent('');
+                        }}
+                        className="text-[10px] font-bold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                      >
+                        Batal Edit
+                      </button>
+                    )}
+                  </div>
                   <div>
                     <label className="text-xs font-medium text-gray-600 block mb-0.5">Judul Pengumuman</label>
                     <input
@@ -6178,10 +6401,10 @@ export default function AdminDashboard({
 
                   <button
                     type="submit"
-                    className="w-full py-2 bg-amber-500 hover:bg-amber-600 text-teal-950 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1"
+                    className="w-full py-2 bg-amber-500 hover:bg-amber-600 text-teal-950 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    Terbitkan Pengumuman
+                    {editingAnnId ? <Save className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                    {editingAnnId ? 'Simpan Perubahan Pengumuman' : 'Terbitkan Pengumuman'}
                   </button>
                 </form>
 
@@ -6198,6 +6421,21 @@ export default function AdminDashboard({
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAnnId(a.id);
+                            setNewAnnTitle(a.title);
+                            setNewAnnPriority(a.priority || 'medium');
+                            setNewAnnTarget((a.targetRole as any) || 'all');
+                            setNewAnnContent(a.content || '');
+                          }}
+                          className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg transition cursor-pointer"
+                          title="Edit Pengumuman"
+                        >
+                          <Edit className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleDeleteAnn(a.id)}
                           className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition cursor-pointer"
                           title="Hapus Pengumuman"
@@ -8470,7 +8708,7 @@ export default function AdminDashboard({
           setRoomFormCapacity(room.capacity);
         };
 
-        const handleSaveRoom = (e: React.FormEvent) => {
+        const handleSaveRoom = async (e: React.FormEvent) => {
           e.preventDefault();
           if (!roomFormName.trim()) {
             showAlert('danger', 'Nama kamar harus diisi.');
@@ -8492,26 +8730,51 @@ export default function AdminDashboard({
 
           if (editingRoom) {
             // Edit
-            const updated = rooms.map(r => r.id === editingRoom.id ? {
-              ...r,
+            markLocalDataChanged('rooms');
+            const editedRoomObj: Room = {
+              ...editingRoom,
               name: upperRoomName,
               gender: roomFormGender,
-              formalSchool: r.formalSchool || '',
-              diniyahSchool: r.diniyahSchool || '',
+              formalSchool: editingRoom.formalSchool || '',
+              diniyahSchool: editingRoom.diniyahSchool || '',
               capacity: roomFormCapacity
-            } : r);
-            setRooms(updated);
+            };
+            const updatedRooms = rooms.map(r => r.id === editingRoom.id ? editedRoomObj : r);
+            setRooms(updatedRooms);
+            safeSetLocalStorage('pesantren_rooms', updatedRooms);
+
+            const syncPromises: Promise<any>[] = [
+              fetch('/api/rooms', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updatedRooms)
+              }).catch(() => {}),
+              pushRoomToSupabase(editedRoomObj).catch(() => {})
+            ];
 
             // If room name changed, update students in this room to preserve their room assignment
             if (editingRoom.name !== upperRoomName) {
+              markLocalDataChanged('students');
               const updatedStudents = students.map(s => {
-                if (s.kamar === editingRoom.name) {
+                if (isSameRoom(s.kamar, editingRoom.name)) {
                   return { ...s, kamar: upperRoomName };
                 }
                 return s;
               });
               setStudents(updatedStudents);
+              safeSetLocalStorage('pesantren_students', updatedStudents);
+              syncPromises.push(
+                fetch('/api/students', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(updatedStudents)
+                }).catch(() => {}),
+                pushAllStudentsToSupabase(updatedStudents).catch(() => {})
+              );
             }
+
+            await Promise.allSettled(syncPromises);
+            window.dispatchEvent(new Event('pesantren_db_sync'));
 
             if (warningTriggered) {
               showAlert('danger', `️ PERINGATAN: Kuota Kamar ${upperRoomName} diturunkan menjadi ${roomFormCapacity} orang. Saat ini ada ${occupiedCount} santri aktif di kamar ini. Mohon segera pindahkan beberapa santri agar sesuai dengan kuota yang diinginkan!`);
@@ -8525,6 +8788,7 @@ export default function AdminDashboard({
               showAlert('danger', `Kamar dengan nama ${upperRoomName} sudah terdaftar.`);
               return;
             }
+            markLocalDataChanged('rooms');
             const newRoom: Room = {
               id: `room-${Date.now()}`,
               name: upperRoomName,
@@ -8533,14 +8797,25 @@ export default function AdminDashboard({
               diniyahSchool: '',
               capacity: roomFormCapacity
             };
-            setRooms([newRoom, ...rooms]);
+            const updatedRooms = [newRoom, ...rooms];
+            setRooms(updatedRooms);
+            safeSetLocalStorage('pesantren_rooms', updatedRooms);
+            await Promise.allSettled([
+              fetch('/api/rooms', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updatedRooms)
+              }).catch(() => {}),
+              pushRoomToSupabase(newRoom).catch(() => {})
+            ]);
+            window.dispatchEvent(new Event('pesantren_db_sync'));
             showAlert('success', `Kamar ${upperRoomName} berhasil ditambahkan!`);
             setIsAddRoomOpen(false);
           }
         };
 
         const handleDeleteRoom = (room: Room) => {
-          const occupied = students.filter(s => s.kamar === room.name && s.status === 'Aktif').length;
+          const occupied = students.filter(s => isSameRoom(s.kamar, room.name) && s.status === 'Aktif').length;
           if (occupied > 0) {
             showAlert('danger', `Tidak dapat menghapus kamar. Masih ada ${occupied} santri aktif di kamar ini.`);
             return;
@@ -8554,11 +8829,16 @@ export default function AdminDashboard({
                 markLocalDataChanged('rooms');
                 const updated = rooms.filter(r => r.id !== room.id);
                 setRooms(updated);
-                localStorage.setItem('pesantren_rooms', JSON.stringify(updated));
-                fetch(`/api/rooms/${encodeURIComponent(room.id)}`, { method: 'DELETE' }).catch(() => {});
-                if (isSupabaseConfigured()) {
-                  await deleteRoomFromSupabase(room.id).catch(console.error);
-                }
+                safeSetLocalStorage('pesantren_rooms', updated);
+                await Promise.allSettled([
+                  fetch(`/api/rooms/${encodeURIComponent(room.id)}`, { method: 'DELETE' }).catch(() => {}),
+                  fetch('/api/rooms', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(updated)
+                  }).catch(() => {}),
+                  deleteRoomFromSupabase(room.id).catch(console.error)
+                ]);
                 window.dispatchEvent(new Event('pesantren_db_sync'));
                 showAlert('success', `Kamar ${room.name} berhasil dihapus.`);
               } catch (err) {
@@ -8843,18 +9123,18 @@ export default function AdminDashboard({
                                   </select>
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    onClick={async () => {
                                       const sel = document.getElementById(`assign-room-select-${std.id}`) as HTMLSelectElement;
                                       if (!sel || !sel.value) {
                                         showAlert('danger', 'Silakan pilih kamar terlebih dahulu.');
                                         return;
                                       }
                                       const chosenRoom = sel.value;
+                                      markLocalDataChanged('students');
                                       const updatedStudents = students.map(s => s.id === std.id ? { ...s, kamar: chosenRoom } : s);
                                       setStudents(updatedStudents);
-                                      localStorage.setItem('pesantren_students', JSON.stringify(updatedStudents));
-                                      markLocalDataChanged('students');
-                                      fetch('/api/students', {
+                                      safeSetLocalStorage('pesantren_students', updatedStudents);
+                                      await fetch('/api/students', {
                                         method: 'POST',
                                         headers: { 'Content-Type': 'application/json' },
                                         body: JSON.stringify(updatedStudents)
@@ -8862,10 +9142,8 @@ export default function AdminDashboard({
                                       if (isSupabaseConfigured()) {
                                         pushAllStudentsToSupabase(updatedStudents).catch(() => {});
                                       }
-                                      setTimeout(() => {
-                                        window.dispatchEvent(new Event('pesantren_db_sync'));
-                                        window.dispatchEvent(new Event('storage'));
-                                      }, 0);
+                                      window.dispatchEvent(new Event('pesantren_db_sync'));
+                                      window.dispatchEvent(new Event('storage'));
                                       showAlert('success', `Berhasil menetapkan ${std.fullName} ke kamar ${chosenRoom}!`);
                                     }}
                                     className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold text-xs shadow-xs transition cursor-pointer"
@@ -8995,14 +9273,23 @@ export default function AdminDashboard({
 
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
+                                markLocalDataChanged('rooms');
                                 const updatedRooms = rooms.map(r => r.id === selectingKetuaRoom.id ? {
                                   ...r,
                                   ketuaKamarId: s.id,
                                   ketuaKamarName: s.fullName
                                 } : r);
                                 setRooms(updatedRooms);
-                                localStorage.setItem('pesantren_rooms', JSON.stringify(updatedRooms));
+                                safeSetLocalStorage('pesantren_rooms', updatedRooms);
+                                await fetch('/api/rooms', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify(updatedRooms)
+                                }).catch(() => {});
+                                if (isSupabaseConfigured()) {
+                                  pushAllRoomsToSupabase(updatedRooms).catch(() => {});
+                                }
                                 window.dispatchEvent(new Event('pesantren_db_sync'));
                                 window.dispatchEvent(new Event('storage'));
                                 showAlert('success', `${s.fullName} berhasil ditetapkan sebagai Ketua Kamar ${selectingKetuaRoom.name}!`);
@@ -9027,14 +9314,23 @@ export default function AdminDashboard({
                     {selectingKetuaRoom.ketuaKamarId ? (
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
+                          markLocalDataChanged('rooms');
                           const updatedRooms = rooms.map(r => r.id === selectingKetuaRoom.id ? {
                             ...r,
                             ketuaKamarId: undefined,
                             ketuaKamarName: undefined
                           } : r);
                           setRooms(updatedRooms);
-                          localStorage.setItem('pesantren_rooms', JSON.stringify(updatedRooms));
+                          safeSetLocalStorage('pesantren_rooms', updatedRooms);
+                          await fetch('/api/rooms', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(updatedRooms)
+                          }).catch(() => {});
+                          if (isSupabaseConfigured()) {
+                            pushAllRoomsToSupabase(updatedRooms).catch(() => {});
+                          }
                           window.dispatchEvent(new Event('pesantren_db_sync'));
                           window.dispatchEvent(new Event('storage'));
                           showAlert('success', `Ketua Kamar ${selectingKetuaRoom.name} telah dikosongkan.`);
@@ -9204,40 +9500,46 @@ export default function AdminDashboard({
                                         triggerConfirm(
                                           'Keluarkan Santri dari Kamar',
                                           `Apakah Anda yakin ingin mengeluarkan santri "${student.fullName}" dari Kamar ${editingRoom.name}?`,
-                                          () => {
+                                          async () => {
+                                            markLocalDataChanged('students');
                                             const updatedStudents = students.map(s => s.id === student.id ? { ...s, kamar: '' } : s);
                                             setStudents(updatedStudents);
-                                            try {
-                                              localStorage.setItem('pesantren_students', JSON.stringify(updatedStudents));
-                                            } catch (err) {}
-                                            markLocalDataChanged('students');
-                                            fetch('/api/students', {
-                                              method: 'POST',
-                                              headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify(updatedStudents)
-                                            }).catch(err => console.warn('Server sync room remove error:', err));
+                                            safeSetLocalStorage('pesantren_students', updatedStudents);
+
+                                            const syncOps: Promise<any>[] = [
+                                              fetch('/api/students', {
+                                                method: 'POST',
+                                                headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify(updatedStudents)
+                                              }).catch(err => console.warn('Server sync room remove error:', err))
+                                            ];
                                             if (isSupabaseConfigured()) {
-                                              pushAllStudentsToSupabase(updatedStudents).catch(() => {});
+                                              syncOps.push(pushAllStudentsToSupabase(updatedStudents).catch(() => {}));
                                             }
-                                            setTimeout(() => {
-                                              window.dispatchEvent(new Event('pesantren_db_sync'));
-                                              window.dispatchEvent(new Event('storage'));
-                                            }, 0);
 
                                             // If this student was Ketua Kamar, clear ketua fields
                                             if (isKetua) {
+                                              markLocalDataChanged('rooms');
                                               const updatedRoom = { ...editingRoom, ketuaKamarId: undefined, ketuaKamarName: undefined };
                                               setEditingRoom(updatedRoom);
                                               const updatedRooms = rooms.map(r => r.id === editingRoom.id ? updatedRoom : r);
                                               setRooms(updatedRooms);
-                                              try {
-                                                localStorage.setItem('pesantren_rooms', JSON.stringify(updatedRooms));
-                                              } catch (err) {}
+                                              safeSetLocalStorage('pesantren_rooms', updatedRooms);
+                                              syncOps.push(
+                                                fetch('/api/rooms', {
+                                                  method: 'POST',
+                                                  headers: { 'Content-Type': 'application/json' },
+                                                  body: JSON.stringify(updatedRooms)
+                                                }).catch(() => {})
+                                              );
                                               if (isSupabaseConfigured()) {
-                                                pushRoomToSupabase(updatedRoom).catch(() => {});
+                                                syncOps.push(pushRoomToSupabase(updatedRoom).catch(() => {}));
                                               }
                                             }
 
+                                            await Promise.allSettled(syncOps);
+                                            window.dispatchEvent(new Event('pesantren_db_sync'));
+                                            window.dispatchEvent(new Event('storage'));
                                             showAlert('success', `Santri ${student.fullName} telah dikeluarkan dari kamar ${editingRoom.name}.`);
                                           }
                                         );
@@ -10423,7 +10725,7 @@ export default function AdminDashboard({
                                   if (rek.isMain && updatedList.length > 0) {
                                     updatedList[0].isMain = true;
                                   }
-                                  const updatedSettings = { ...editSettings, rekeningList: updatedList };
+                                  const updatedSettings = { ...editSettings, rekeningList: updatedList, updatedAt: Date.now() };
                                   updateAndPersistSettings(updatedSettings);
                                   showAlert('success', 'Rekening berhasil dihapus & tersimpan!');
                                 }
@@ -10483,6 +10785,7 @@ export default function AdminDashboard({
             showAlert('danger', 'Nama donatur dan nominal donasi wajib diisi.');
             return;
           }
+          markLocalDataChanged('donations');
           const payload: DonationRecord = {
             id: editingDonationId || `don-${Date.now()}`,
             donorName: donasiDonorName.trim(),
@@ -10499,9 +10802,7 @@ export default function AdminDashboard({
             ? donations.map(d => d.id === editingDonationId ? payload : d)
             : [payload, ...donations];
           setDonations(updated);
-          try {
-            localStorage.setItem('pesantren_donations', JSON.stringify(updated));
-          } catch {}
+          safeSetLocalStorage('pesantren_donations', updated);
 
           try {
             await fetch('/api/donations', {
@@ -10527,13 +10828,12 @@ export default function AdminDashboard({
         };
 
         const handleToggleDonationStatus = async (item: DonationRecord) => {
+          markLocalDataChanged('donations');
           const nextStatus: 'Terkonfirmasi' | 'Menunggu' = item.status === 'Terkonfirmasi' ? 'Menunggu' : 'Terkonfirmasi';
           const updatedItem = { ...item, status: nextStatus };
           const updated = donations.map(d => d.id === item.id ? updatedItem : d);
           setDonations(updated);
-          try {
-            localStorage.setItem('pesantren_donations', JSON.stringify(updated));
-          } catch {}
+          safeSetLocalStorage('pesantren_donations', updated);
           try {
             await fetch('/api/donations', {
               method: 'POST',
@@ -10551,11 +10851,10 @@ export default function AdminDashboard({
             `Yakin ingin menghapus data donasi dari ${item.donorName} sebesar Rp ${item.amount.toLocaleString('id-ID')}?`,
             async () => {
               markIdAsDeleted('donations', item.id);
+              markLocalDataChanged('donations');
               const updated = donations.filter(d => d.id !== item.id);
               setDonations(updated);
-              try {
-                localStorage.setItem('pesantren_donations', JSON.stringify(updated));
-              } catch {}
+              safeSetLocalStorage('pesantren_donations', updated);
               try {
                 await fetch(`/api/donations/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
               } catch {}
@@ -11064,11 +11363,13 @@ export default function AdminDashboard({
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Sekolah Formal (Sore)</label>
                   <select
-                    value={newStdJenjang === 'Madrasah saja' ? '-' : newStdClassFormal}
+                    value={newStdJenjang === 'Madrasah saja' ? '-' : (newStdClassFormal || '-')}
                     onChange={(e) => setNewStdClassFormal(e.target.value)}
                     disabled={newStdJenjang === 'Madrasah saja'}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold bg-white text-xs disabled:bg-slate-100 disabled:text-slate-400"
                   >
+                    <option value="-">Tidak Ada (-)</option>
+                    <option value="Lulus">Lulus</option>
                     {availableFormalClasses.map((cls) => (
                       <option key={cls} value={cls}>{cls}</option>
                     ))}
@@ -11077,11 +11378,13 @@ export default function AdminDashboard({
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Sekolah Non-Formal (Madrasah Pagi) <span className="text-red-500">*</span></label>
                   <select
-                    value={newStdClassMadrasah}
+                    value={newStdClassMadrasah || '-'}
                     onChange={(e) => setNewStdClassMadrasah(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold bg-white text-xs"
                     required
                   >
+                    <option value="-">Tidak Ada (-)</option>
+                    <option value="Lulus">Lulus</option>
                     {availableMadrasahClasses.map((cls) => (
                       <option key={cls} value={cls}>{cls}</option>
                     ))}
@@ -11236,7 +11539,7 @@ export default function AdminDashboard({
 
                 {/* Form Tambah Kelas Formal */}
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     const form = e.currentTarget;
                     const input = form.elements.namedItem('newFormalClass') as HTMLInputElement;
@@ -11247,13 +11550,25 @@ export default function AdminDashboard({
                       return;
                     }
                     const updated = [...(availableFormalClasses || []), val];
+                    markLocalDataChanged('settings');
                     setAvailableFormalClasses(updated);
-                    localStorage.setItem('pesantren_available_formal_classes', JSON.stringify(updated));
+                    safeSetLocalStorage('pesantren_available_formal_classes', updated);
+                    const updatedSettings = { ...editSettings, availableFormalClasses: updated, updatedAt: Date.now() };
+                    setEditSettings(updatedSettings);
+                    setSettings(updatedSettings);
+                    safeSetLocalStorage('pesantren_settings_last_modified', String(updatedSettings.updatedAt));
+                    safeSetLocalStorage('pesantren_settings', updatedSettings);
+                    await fetch('/api/settings', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(updatedSettings)
+                    }).catch(() => {});
                     pushMasterClassesToSupabase({ formal: updated, madrasah: availableMadrasahClasses || [] }).catch(console.error);
-                    setEditSettings(prev => ({ ...prev, availableFormalClasses: updated }));
+                    if (isSupabaseConfigured()) pushSettingsToSupabase(updatedSettings).catch(() => {});
                     window.dispatchEvent(new Event('pesantren_settings_updated'));
+                    window.dispatchEvent(new Event('pesantren_db_sync'));
                     logAdminActivity('TAMBAH_MASTER_KELAS', `Menambahkan master kelas formal: ${val}`);
-                    showAlert('success', `Master kelas formal "${val}" berhasil ditambahkan & disinkronkan ke cloud!`);
+                    showAlert('success', `Master kelas formal "${val}" berhasil ditambahkan & tersimpan permanen!`);
                     form.reset();
                   }}
                   className="flex gap-2"
@@ -11292,15 +11607,27 @@ export default function AdminDashboard({
                           triggerConfirm(
                             'Hapus Master Kelas',
                             `Apakah Anda yakin ingin menghapus master kelas "${cls}"?`,
-                            () => {
+                            async () => {
                               const updated = (availableFormalClasses || []).filter((c) => c !== cls);
+                              markLocalDataChanged('settings');
                               setAvailableFormalClasses(updated);
-                              localStorage.setItem('pesantren_available_formal_classes', JSON.stringify(updated));
+                              safeSetLocalStorage('pesantren_available_formal_classes', updated);
+                              const updatedSettings = { ...editSettings, availableFormalClasses: updated, updatedAt: Date.now() };
+                              setEditSettings(updatedSettings);
+                              setSettings(updatedSettings);
+                              safeSetLocalStorage('pesantren_settings_last_modified', String(updatedSettings.updatedAt));
+                              safeSetLocalStorage('pesantren_settings', updatedSettings);
+                              await fetch('/api/settings', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(updatedSettings)
+                              }).catch(() => {});
                               pushMasterClassesToSupabase({ formal: updated, madrasah: availableMadrasahClasses || [] }).catch(console.error);
-                              setEditSettings(prev => ({ ...prev, availableFormalClasses: updated }));
+                              if (isSupabaseConfigured()) pushSettingsToSupabase(updatedSettings).catch(() => {});
                               window.dispatchEvent(new Event('pesantren_settings_updated'));
+                              window.dispatchEvent(new Event('pesantren_db_sync'));
                               logAdminActivity('HAPUS_MASTER_KELAS', `Menghapus master kelas formal: ${cls}`);
-                              showAlert('success', `Master kelas formal "${cls}" berhasil dihapus & disinkronkan ke cloud.`);
+                              showAlert('success', `Master kelas formal "${cls}" berhasil dihapus secara permanen.`);
                             }
                           );
                         }}
@@ -11327,7 +11654,7 @@ export default function AdminDashboard({
 
                 {/* Form Tambah Kelas Madrasah */}
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     const form = e.currentTarget;
                     const input = form.elements.namedItem('newMadrasahClass') as HTMLInputElement;
@@ -11338,13 +11665,25 @@ export default function AdminDashboard({
                       return;
                     }
                     const updated = [...(availableMadrasahClasses || []), val];
+                    markLocalDataChanged('settings');
                     setAvailableMadrasahClasses(updated);
-                    localStorage.setItem('pesantren_available_madrasah_classes', JSON.stringify(updated));
+                    safeSetLocalStorage('pesantren_available_madrasah_classes', updated);
+                    const updatedSettings = { ...editSettings, availableMadrasahClasses: updated, updatedAt: Date.now() };
+                    setEditSettings(updatedSettings);
+                    setSettings(updatedSettings);
+                    safeSetLocalStorage('pesantren_settings_last_modified', String(updatedSettings.updatedAt));
+                    safeSetLocalStorage('pesantren_settings', updatedSettings);
+                    await fetch('/api/settings', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(updatedSettings)
+                    }).catch(() => {});
                     pushMasterClassesToSupabase({ formal: availableFormalClasses || [], madrasah: updated }).catch(console.error);
-                    setEditSettings(prev => ({ ...prev, availableMadrasahClasses: updated }));
+                    if (isSupabaseConfigured()) pushSettingsToSupabase(updatedSettings).catch(() => {});
                     window.dispatchEvent(new Event('pesantren_settings_updated'));
+                    window.dispatchEvent(new Event('pesantren_db_sync'));
                     logAdminActivity('TAMBAH_MASTER_KELAS', `Menambahkan master kelas madrasah: ${val}`);
-                    showAlert('success', `Master kelas madrasah "${val}" berhasil ditambahkan & disinkronkan ke cloud!`);
+                    showAlert('success', `Master kelas madrasah "${val}" berhasil ditambahkan & tersimpan permanen!`);
                     form.reset();
                   }}
                   className="flex gap-2"
@@ -11383,15 +11722,27 @@ export default function AdminDashboard({
                           triggerConfirm(
                             'Hapus Master Kelas',
                             `Apakah Anda yakin ingin menghapus master kelas "${cls}"?`,
-                            () => {
+                            async () => {
                               const updated = availableMadrasahClasses.filter((c) => c !== cls);
+                              markLocalDataChanged('settings');
                               setAvailableMadrasahClasses(updated);
-                              localStorage.setItem('pesantren_available_madrasah_classes', JSON.stringify(updated));
+                              safeSetLocalStorage('pesantren_available_madrasah_classes', updated);
+                              const updatedSettings = { ...editSettings, availableMadrasahClasses: updated, updatedAt: Date.now() };
+                              setEditSettings(updatedSettings);
+                              setSettings(updatedSettings);
+                              safeSetLocalStorage('pesantren_settings_last_modified', String(updatedSettings.updatedAt));
+                              safeSetLocalStorage('pesantren_settings', updatedSettings);
+                              await fetch('/api/settings', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(updatedSettings)
+                              }).catch(() => {});
                               pushMasterClassesToSupabase({ formal: availableFormalClasses, madrasah: updated }).catch(console.error);
-                              setEditSettings(prev => ({ ...prev, availableMadrasahClasses: updated }));
+                              if (isSupabaseConfigured()) pushSettingsToSupabase(updatedSettings).catch(() => {});
                               window.dispatchEvent(new Event('pesantren_settings_updated'));
+                              window.dispatchEvent(new Event('pesantren_db_sync'));
                               logAdminActivity('HAPUS_MASTER_KELAS', `Menghapus master kelas madrasah: ${cls}`);
-                              showAlert('success', `Master kelas madrasah "${cls}" berhasil dihapus & disinkronkan ke cloud.`);
+                              showAlert('success', `Master kelas madrasah "${cls}" berhasil dihapus secara permanen.`);
                             }
                           );
                         }}
@@ -14056,11 +14407,21 @@ export default function AdminDashboard({
                                     triggerConfirm(
                                       'Setujui Akun Pengurus/Admin',
                                       `Apakah Anda yakin ingin menyetujui pendaftaran akun ${resolvedName} (${user.role.toUpperCase()})?`,
-                                      () => {
+                                      async () => {
+                                        markLocalDataChanged('staff_users');
                                         const updated = staffUsers.map(u => u.id === user.id ? { ...u, isConfirmed: true } : u);
                                         setStaffUsers(updated);
-                                        localStorage.setItem('pesantren_staff_users', JSON.stringify(updated));
+                                        safeSetLocalStorage('pesantren_staff_users', updated);
+                                        await Promise.allSettled([
+                                          fetch('/api/staff-users?replace=true', {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify(updated)
+                                          }).catch(() => {}),
+                                          isSupabaseConfigured() ? pushAllStaffUsersToSupabase(updated).catch(() => {}) : Promise.resolve()
+                                        ]);
                                         window.dispatchEvent(new Event('pesantren_staff_users_updated'));
+                                        window.dispatchEvent(new Event('pesantren_db_sync'));
                                         showAlert('success', `Akun ${resolvedName} berhasil disetujui! Sekarang akun tersebut sudah aktif dan dapat login.`);
                                       }
                                     );
@@ -15940,7 +16301,7 @@ export default function AdminDashboard({
         <div className="fixed inset-0 z-[9990] h-[100dvh] w-screen flex items-center justify-center p-3 sm:p-4 bg-emerald-950/70 backdrop-blur-sm overflow-y-auto">
           <form 
             noValidate
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               const trimmedName = (editingStudent.fullName || '').trim();
               const trimmedNis = (editingStudent.nis || '').trim();
@@ -15971,13 +16332,26 @@ export default function AdminDashboard({
                   return;
                 }
               }
-              const finalClassFormal = editingStudent.classFormal || editingStudent.classSore || editStdClassFormal || (availableFormalClasses && availableFormalClasses[0]) || '-';
-              const finalClassMadrasah = editingStudent.classMadrasah || editingStudent.classPagi || editStdClassMadrasah || (availableMadrasahClasses && availableMadrasahClasses[0]) || '-';
-              const finalClass = `${finalClassFormal} • ${finalClassMadrasah}`;
+              const finalClassFormal = (editingStudent.classFormal !== undefined && editingStudent.classFormal !== '')
+                ? editingStudent.classFormal
+                : ((editingStudent.classSore !== undefined && editingStudent.classSore !== '') ? editingStudent.classSore : (editStdClassFormal || '-'));
+              const finalClassMadrasah = (editingStudent.classMadrasah !== undefined && editingStudent.classMadrasah !== '')
+                ? editingStudent.classMadrasah
+                : ((editingStudent.classPagi !== undefined && editingStudent.classPagi !== '') ? editingStudent.classPagi : (editStdClassMadrasah || '-'));
+              const computedJenjang = computeStudentJenjang({
+                classFormal: finalClassFormal,
+                classMadrasah: finalClassMadrasah,
+                jenjangPendidikan: editingStudent.jenjangPendidikan
+              });
+              const finalClass = (!isGraduatedOrEmptyLevel(finalClassFormal) && !isGraduatedOrEmptyLevel(finalClassMadrasah))
+                ? `${finalClassFormal} • ${finalClassMadrasah}`
+                : (!isGraduatedOrEmptyLevel(finalClassMadrasah) ? finalClassMadrasah : (!isGraduatedOrEmptyLevel(finalClassFormal) ? finalClassFormal : '-'));
+
               const updatedStudent: Student = {
                 ...editingStudent,
                 nis: trimmedNis,
                 fullName: trimmedName,
+                jenjangPendidikan: computedJenjang,
                 classFormal: finalClassFormal,
                 classMadrasah: finalClassMadrasah,
                 classPagi: finalClassMadrasah,
@@ -15992,7 +16366,11 @@ export default function AdminDashboard({
               );
               const isMovingToAlumni = updatedStudent.status === 'Alumni' || updatedStudent.status === 'Berhenti';
 
+              markLocalDataChanged('students');
+              markLocalDataChanged('bills');
+
               let updatedStudentsList: Student[];
+              const cloudOps: Promise<any>[] = [];
               if (isMovingToAlumni) {
                 // Remove from active students
                 updatedStudentsList = students.filter(s => s.id !== editingStudent.id);
@@ -16005,58 +16383,53 @@ export default function AdminDashboard({
                   status: 'Alumni',
                   kamar: '' // Room is released
                 };
+                markLocalDataChanged('alumni');
                 setAlumniList(prev => {
                   const next = [alumniObj, ...prev.filter(a => a.id !== alumniObj.id)];
-                  try { localStorage.setItem('pesantren_alumni', JSON.stringify(next)); } catch (storageErr) {}
+                  safeSetLocalStorage('pesantren_alumni', next);
                   return next;
                 });
-                markLocalDataChanged('alumni');
-                fetch('/api/alumni', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(alumniObj)
-                }).catch(console.error);
-
-                pushAlumniToSupabase(alumniObj).catch(err => console.error('Cloud update alumni error:', err));
+                cloudOps.push(
+                  fetch('/api/alumni', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(alumniObj)
+                  }).catch(console.error),
+                  pushAlumniToSupabase(alumniObj).catch(err => console.error('Cloud update alumni error:', err))
+                );
               } else {
                 updatedStudentsList = students.map(s => s.id === editingStudent.id ? updatedStudent : s);
-                pushStudentToSupabase(updatedStudent).catch(err => console.error('Cloud update student error:', err));
+                cloudOps.push(pushStudentToSupabase(updatedStudent).catch(err => console.error('Cloud update student error:', err)));
               }
 
               const updatedBillsList = bills.map(b => b.studentId === editingStudent.id ? { ...b, studentName: updatedStudent.fullName } : b);
               setStudents(updatedStudentsList);
               setBills(updatedBillsList);
+              safeSetLocalStorage('pesantren_students', updatedStudentsList);
+              safeSetLocalStorage('pesantren_bills', updatedBillsList);
+
+              await Promise.allSettled([
+                fetch('/api/students', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(updatedStudentsList)
+                }).catch(err => console.warn('Server update students error:', err)),
+                fetch('/api/bills', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(updatedBillsList)
+                }).catch(err => console.warn('Server update bills error:', err)),
+                pushAllStudentsToSupabase(updatedStudentsList).catch(err => console.error('Cloud update all students error:', err)),
+                ...cloudOps
+              ]);
+
+              window.dispatchEvent(new Event('pesantren_db_sync'));
+              window.dispatchEvent(new Event('storage'));
               try {
-                localStorage.setItem('pesantren_students', JSON.stringify(updatedStudentsList));
-                localStorage.setItem('pesantren_bills', JSON.stringify(updatedBillsList));
-              } catch (storageErr) {
-                console.warn('localStorage penuh saat menyimpan edit santri:', storageErr);
-              }
-              markLocalDataChanged('students');
-              markLocalDataChanged('bills');
-
-              fetch('/api/students', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(updatedStudentsList)
-              }).catch(err => console.warn('Server update students error:', err));
-
-              fetch('/api/bills', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(updatedBillsList)
-              }).catch(err => console.warn('Server update bills error:', err));
-
-              pushAllStudentsToSupabase(updatedStudentsList).catch(err => console.error('Cloud update all students error:', err));
-              setTimeout(() => {
-                window.dispatchEvent(new Event('pesantren_db_sync'));
-                window.dispatchEvent(new Event('storage'));
-                try {
-                  const bc = new BroadcastChannel('pesantren_multi_device_sync');
-                  bc.postMessage({ type: 'sync', entity: 'students', timestamp: Date.now() });
-                  bc.close();
-                } catch (e) {}
-              }, 0);
+                const bc = new BroadcastChannel('pesantren_multi_device_sync');
+                bc.postMessage({ type: 'sync', entity: 'students', timestamp: Date.now() });
+                bc.close();
+              } catch (e) {}
 
               // Send automatic WhatsApp notice on status update (e.g. Alumni)
               if (originalStudent && originalStudent.status !== updatedStudent.status && updatedStudent.parentPhone) {
@@ -16126,64 +16499,151 @@ export default function AdminDashboard({
 
               <div className="space-y-3">
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Pilihan Jenjang Sekolah</label>
-                  <select
-                    value={editingStudent.jenjangPendidikan || resolveStudentJenjang(editingStudent)}
-                    onChange={(e) => {
-                      const nextJenjang = e.target.value;
-                      let nextFormal = editingStudent.classFormal || editingStudent.classSore || '';
-                      if (nextJenjang === 'Madrasah saja') {
-                        nextFormal = '-';
-                      } else if (nextJenjang === 'Madrasah + SMP' && (!nextFormal || nextFormal === '-')) {
-                        nextFormal = 'VII SMP Formal';
-                      } else if (nextJenjang === 'Madrasah + SMA' && (!nextFormal || nextFormal === '-')) {
-                        nextFormal = 'X MA Formal';
-                      }
-                      setEditStdClassFormal(nextFormal);
-                      setEditingStudent({
-                        ...editingStudent,
-                        jenjangPendidikan: nextJenjang,
-                        classFormal: nextFormal,
-                        classSore: nextFormal
-                      });
-                    }}
-                    className="w-full px-3 py-1.5 border border-emerald-200 rounded bg-white text-xs font-bold text-emerald-950"
-                  >
-                    <option value="Madrasah saja">Madrasah saja</option>
-                    <option value="Madrasah + SMP">Madrasah + SMP</option>
-                    <option value="Madrasah + SMA">Madrasah + SMA</option>
-                  </select>
+                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Jenjang Sekolah (Otomatis dari Formal & Madrasah)</label>
+                  {(() => {
+                    const currentFormalVal = editingStudent.classFormal ?? editingStudent.classSore ?? editStdClassFormal ?? '-';
+                    const currentMadrasahVal = editingStudent.classMadrasah ?? editingStudent.classPagi ?? editStdClassMadrasah ?? '-';
+                    const resolvedDisplay = computeStudentJenjang({
+                      classFormal: currentFormalVal,
+                      classMadrasah: currentMadrasahVal,
+                      jenjangPendidikan: editingStudent.jenjangPendidikan
+                    });
+                    const baseOptions = ['Madrasah', 'Madrasah + SMP', 'Madrasah + SMA', 'SMP', 'SMA'];
+                    const selectValue = resolvedDisplay === 'Madrasah saja' ? 'Madrasah' : resolvedDisplay;
+                    return (
+                      <select
+                        value={selectValue}
+                        onChange={(e) => {
+                          const nextJenjang = e.target.value;
+                          let nextFormal = currentFormalVal;
+                          let nextMadrasah = currentMadrasahVal;
+                          if (nextJenjang === 'Madrasah' || nextJenjang === 'Madrasah saja') {
+                            nextFormal = '-';
+                            if (isGraduatedOrEmptyLevel(nextMadrasah)) {
+                              nextMadrasah = availableMadrasahClasses[0] || '1A MI Diniyah';
+                            }
+                          } else if (nextJenjang === 'Madrasah + SMP') {
+                            if (isGraduatedOrEmptyLevel(nextFormal)) {
+                              nextFormal = availableFormalClasses.find(c => /wustha|wustho|smp|mts/i.test(c)) || 'VII SMP Formal';
+                            }
+                            if (isGraduatedOrEmptyLevel(nextMadrasah)) {
+                              nextMadrasah = availableMadrasahClasses[0] || '1A MTs Diniyah';
+                            }
+                          } else if (nextJenjang === 'Madrasah + SMA') {
+                            if (isGraduatedOrEmptyLevel(nextFormal)) {
+                              nextFormal = availableFormalClasses.find(c => /ulya|sma|smk|\bma\b/i.test(c)) || 'X MA Formal';
+                            }
+                            if (isGraduatedOrEmptyLevel(nextMadrasah)) {
+                              nextMadrasah = availableMadrasahClasses[0] || '1A MA Diniyah';
+                            }
+                          } else if (nextJenjang === 'SMP') {
+                            nextMadrasah = 'Lulus';
+                            if (isGraduatedOrEmptyLevel(nextFormal)) {
+                              nextFormal = availableFormalClasses.find(c => /wustha|wustho|smp|mts/i.test(c)) || 'VII SMP Formal';
+                            }
+                          } else if (nextJenjang === 'SMA') {
+                            nextMadrasah = 'Lulus';
+                            if (isGraduatedOrEmptyLevel(nextFormal)) {
+                              nextFormal = availableFormalClasses.find(c => /ulya|sma|smk|\bma\b/i.test(c)) || 'X MA Formal';
+                            }
+                          }
+                          setEditStdClassFormal(nextFormal);
+                          setEditStdClassMadrasah(nextMadrasah);
+                          setEditingStudent({
+                            ...editingStudent,
+                            jenjangPendidikan: computeStudentJenjang({ classFormal: nextFormal, classMadrasah: nextMadrasah, jenjangPendidikan: nextJenjang }),
+                            classFormal: nextFormal,
+                            classSore: nextFormal,
+                            classMadrasah: nextMadrasah,
+                            classPagi: nextMadrasah
+                          });
+                        }}
+                        className="w-full px-3 py-1.5 border border-emerald-200 rounded bg-white text-xs font-bold text-emerald-950"
+                      >
+                        <option value="Madrasah">Madrasah</option>
+                        <option value="Madrasah + SMP">Madrasah + SMP</option>
+                        <option value="Madrasah + SMA">Madrasah + SMA</option>
+                        <option value="SMP">SMP (Formal Saja / Madrasah Lulus)</option>
+                        <option value="SMA">SMA (Formal Saja / Madrasah Lulus)</option>
+                        {!baseOptions.includes(selectValue) && (
+                          <option value={selectValue}>{selectValue}</option>
+                        )}
+                      </select>
+                    );
+                  })()}
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Sekolah Formal (Sore) {editingStudent.status === 'Alumni' && '(Pendidikan Terakhir)'}</label>
-                    <select
-                      value={editingStudent.classFormal || editingStudent.classSore || editStdClassFormal || (availableFormalClasses[0] || '')}
-                      onChange={(e) => {
-                        setEditStdClassFormal(e.target.value);
-                        setEditingStudent({ ...editingStudent, classFormal: e.target.value, classSore: e.target.value });
-                      }}
-                      className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
-                    >
-                      {availableFormalClasses.map((cls) => (
-                        <option key={cls} value={cls}>{cls}</option>
-                      ))}
-                    </select>
+                    {(() => {
+                      const formalVal = editingStudent.classFormal !== undefined && editingStudent.classFormal !== ''
+                        ? editingStudent.classFormal
+                        : (editingStudent.classSore || editStdClassFormal || '-');
+                      const hasCustomFormal = formalVal && formalVal !== '-' && formalVal !== 'Lulus' && !availableFormalClasses.includes(formalVal);
+                      return (
+                        <select
+                          value={formalVal}
+                          onChange={(e) => {
+                            const nextFormal = e.target.value;
+                            const curMadrasah = editingStudent.classMadrasah ?? editingStudent.classPagi ?? editStdClassMadrasah ?? '-';
+                            const nextJenjang = computeStudentJenjang({ classFormal: nextFormal, classMadrasah: curMadrasah });
+                            setEditStdClassFormal(nextFormal);
+                            setEditingStudent({
+                              ...editingStudent,
+                              classFormal: nextFormal,
+                              classSore: nextFormal,
+                              jenjangPendidikan: nextJenjang
+                            });
+                          }}
+                          className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
+                        >
+                          <option value="-">Tidak Ada (-)</option>
+                          <option value="Lulus">Lulus</option>
+                          {hasCustomFormal && (
+                            <option value={formalVal}>{formalVal}</option>
+                          )}
+                          {availableFormalClasses.map((cls) => (
+                            <option key={cls} value={cls}>{cls}</option>
+                          ))}
+                        </select>
+                      );
+                    })()}
                   </div>
                   <div>
                     <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Sekolah Non-Formal (Madrasah) {editingStudent.status === 'Alumni' && '(Pendidikan Terakhir)'}</label>
-                    <select
-                      value={editingStudent.classMadrasah || editingStudent.classPagi || editStdClassMadrasah || (availableMadrasahClasses[0] || '')}
-                      onChange={(e) => {
-                        setEditStdClassMadrasah(e.target.value);
-                        setEditingStudent({ ...editingStudent, classMadrasah: e.target.value, classPagi: e.target.value });
-                      }}
-                      className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
-                    >
-                      {availableMadrasahClasses.map((cls) => (
-                        <option key={cls} value={cls}>{cls}</option>
-                      ))}
-                    </select>
+                    {(() => {
+                      const madrasahVal = editingStudent.classMadrasah !== undefined && editingStudent.classMadrasah !== ''
+                        ? editingStudent.classMadrasah
+                        : (editingStudent.classPagi || editStdClassMadrasah || '-');
+                      const hasCustomMadrasah = madrasahVal && madrasahVal !== '-' && madrasahVal !== 'Lulus' && !availableMadrasahClasses.includes(madrasahVal);
+                      return (
+                        <select
+                          value={madrasahVal}
+                          onChange={(e) => {
+                            const nextMadrasah = e.target.value;
+                            const curFormal = editingStudent.classFormal ?? editingStudent.classSore ?? editStdClassFormal ?? '-';
+                            const nextJenjang = computeStudentJenjang({ classFormal: curFormal, classMadrasah: nextMadrasah });
+                            setEditStdClassMadrasah(nextMadrasah);
+                            setEditingStudent({
+                              ...editingStudent,
+                              classMadrasah: nextMadrasah,
+                              classPagi: nextMadrasah,
+                              jenjangPendidikan: nextJenjang
+                            });
+                          }}
+                          className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
+                        >
+                          <option value="-">Tidak Ada (-)</option>
+                          <option value="Lulus">Lulus</option>
+                          {hasCustomMadrasah && (
+                            <option value={madrasahVal}>{madrasahVal}</option>
+                          )}
+                          {availableMadrasahClasses.map((cls) => (
+                            <option key={cls} value={cls}>{cls}</option>
+                          ))}
+                        </select>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -16549,59 +17009,63 @@ export default function AdminDashboard({
                     const stdId = tightDeleteStudent.id;
                     const isAlumni = tightDeleteStudent.status === 'Alumni' || tightDeleteStudent.status === 'Berhenti' || (alumniList || []).some(a => a.id === stdId);
 
+                    markIdAsDeleted('students', stdId);
+                    markLocalDataChanged('students');
+                    markLocalDataChanged('bills');
+
                     const updatedStudents = students.filter(std => std.id !== stdId);
                     
                     // Mark and purge all bills of this student/alumni
                     const studentBills = bills.filter(b => b.studentId === stdId);
+                    const deleteOps: Promise<any>[] = [];
                     studentBills.forEach(b => {
                       markIdAsDeleted('bills', b.id);
-                      fetch(`/api/bills/${encodeURIComponent(b.id)}`, { method: 'DELETE' }).catch(() => {});
+                      deleteOps.push(fetch(`/api/bills/${encodeURIComponent(b.id)}`, { method: 'DELETE' }).catch(() => {}));
                     });
                     const updatedBills = bills.filter(b => b.studentId !== stdId);
 
                     setStudents(updatedStudents);
                     setBills(updatedBills);
-                    localStorage.setItem('pesantren_students', JSON.stringify(updatedStudents));
-                    localStorage.setItem('pesantren_bills', JSON.stringify(updatedBills));
+                    safeSetLocalStorage('pesantren_students', updatedStudents);
+                    safeSetLocalStorage('pesantren_bills', updatedBills);
 
                     // If alumni or in alumni list, also clean alumni list
                     if (isAlumni || (alumniList || []).some(a => a.id === stdId)) {
                       setAlumniList(prev => {
                         const next = prev.filter(a => a.id !== stdId && a.studentId !== stdId);
-                        try { localStorage.setItem('pesantren_alumni', JSON.stringify(next)); } catch (e) {}
+                        safeSetLocalStorage('pesantren_alumni', next);
                         return next;
                       });
                       markIdAsDeleted('alumni', stdId);
                       markLocalDataChanged('alumni');
-                      fetch(`/api/alumni/${encodeURIComponent(stdId)}`, { method: 'DELETE' }).catch(() => {});
+                      deleteOps.push(fetch(`/api/alumni/${encodeURIComponent(stdId)}`, { method: 'DELETE' }).catch(() => {}));
                       if (isSupabaseConfigured()) {
-                        await deleteAlumniFromSupabase(stdId).catch(console.error);
+                        deleteOps.push(deleteAlumniFromSupabase(stdId).catch(console.error));
                       }
                     }
-                    
-                    markIdAsDeleted('students', stdId);
-                    markLocalDataChanged('students');
-                    markLocalDataChanged('bills');
 
-                    fetch(`/api/students/${encodeURIComponent(stdId)}`, { method: 'DELETE' }).catch(() => {});
-                    fetch('/api/students', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify(updatedStudents)
-                    }).catch(err => console.warn('Server delete students error:', err));
-
-                    fetch('/api/bills', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify(updatedBills)
-                    }).catch(err => console.warn('Server update bills error:', err));
+                    deleteOps.push(
+                      fetch(`/api/students/${encodeURIComponent(stdId)}`, { method: 'DELETE' }).catch(() => {}),
+                      fetch('/api/students', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(updatedStudents)
+                      }).catch(err => console.warn('Server delete students error:', err)),
+                      fetch('/api/bills', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(updatedBills)
+                      }).catch(err => console.warn('Server update bills error:', err))
+                    );
 
                     if (isSupabaseConfigured()) {
-                      await deleteStudentFromSupabase(stdId).catch(console.error);
+                      deleteOps.push(deleteStudentFromSupabase(stdId).catch(console.error));
                       if (studentBills.length > 0) {
-                        await Promise.all(studentBills.map(b => deleteBillFromSupabase(b.id).catch(() => {})));
+                        deleteOps.push(Promise.all(studentBills.map(b => deleteBillFromSupabase(b.id).catch(() => {}))));
                       }
                     }
+
+                    await Promise.allSettled(deleteOps);
 
                     window.dispatchEvent(new Event('pesantren_db_sync'));
                     setTightDeleteStudent(null);
@@ -19671,7 +20135,7 @@ export default function AdminDashboard({
             </div>
 
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 const breakdown = getBillAmountBreakdown(editingBill.amount, editingBill.id, editingBill.uniqueCode);
                 const updatedBill = {
@@ -19681,22 +20145,20 @@ export default function AdminDashboard({
                   uniqueCode: breakdown.uniqueCode,
                   finalAmount: breakdown.finalAmount
                 };
+                markLocalDataChanged('bills');
                 setBills(prev => {
                   const next = prev.map(b => b.id === editingBill.id ? updatedBill : b);
-                  try {
-                    localStorage.setItem('pesantren_bills', JSON.stringify(next));
-                  } catch (err) {}
+                  safeSetLocalStorage('pesantren_bills', next);
                   return next;
                 });
-                markLocalDataChanged('bills');
-                fetch('/api/bills', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(updatedBill)
-                }).catch(err => console.error('Server sync edited bill error:', err));
-                if (isSupabaseConfigured()) {
-                  pushBillToSupabase(updatedBill).catch(err => console.error('Cloud push edited bill error:', err));
-                }
+                await Promise.allSettled([
+                  fetch('/api/bills', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(updatedBill)
+                  }).catch(err => console.error('Server sync edited bill error:', err)),
+                  isSupabaseConfigured() ? pushBillToSupabase(updatedBill).catch(err => console.error('Cloud push edited bill error:', err)) : Promise.resolve()
+                ]);
                 window.dispatchEvent(new Event('pesantren_db_sync'));
                 showAlert('success', `Data tagihan "${updatedBill.title}" berhasil diperbarui (Total Masuk: Rp ${breakdown.finalAmount.toLocaleString('id-ID')})!`);
                 setEditingBill(null);

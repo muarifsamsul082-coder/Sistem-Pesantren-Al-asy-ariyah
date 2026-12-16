@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, LogIn, LogOut, Shield, User, Menu, MoreVertical, Heart, X, Landmark, GraduationCap, Users, Sun, Moon, CreditCard, Sparkles, Home, Search, HelpCircle, ChevronDown, ChevronRight, Building2, FileText, Wallet, Newspaper, UserPlus, MessageSquare, Settings, History, ClipboardList, Award, ShieldCheck } from 'lucide-react';
+import { BookOpen, LogIn, LogOut, Shield, User, Menu, MoreVertical, X, Landmark, GraduationCap, Users, Sun, Moon, CreditCard, Sparkles, Home, Search, HelpCircle, ChevronDown, ChevronRight, Building2, FileText, Wallet, Newspaper, UserPlus, MessageSquare, Settings, History, ClipboardList, Award, ShieldCheck } from 'lucide-react';
 import { UserSession, Student, PortalSettings, PCSBRegistration } from '../types';
 import { isPpdbCurrentlyActive } from '../lib/dateUtils';
 import { isSupabaseConfigured, pushSettingsToSupabase, pushStaffConfigToSupabase, pushAllStaffUsersToSupabase, getDeletedIdsSet } from '../lib/supabase';
@@ -911,7 +911,6 @@ export default function Navbar({
                           }`}
                         >
                           <span className="flex items-center gap-2">
-                            {item.id === 'donasi' && <Heart className="h-3.5 w-3.5 text-amber-300 shrink-0" />}
                             <span>{item.label}</span>
                           </span>
                           {item.highlight && (
@@ -1303,7 +1302,6 @@ export default function Navbar({
                             }`}
                           >
                             <span className="flex items-center gap-2.5 min-w-0">
-                              <Heart className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                               <span className="truncate">Donasi Pesantren</span>
                             </span>
                           </a>
@@ -1501,22 +1499,8 @@ export default function Navbar({
               )}
             </div>
 
-            {/* Bottom Quote Card & Session Logout */}
-            <div className="p-3 bg-[#051c14] border-t border-[#0d3f2d] shrink-0 space-y-2.5">
-              <div className="p-2.5 rounded-xl bg-[#092b1f] border border-[#134e38] text-left flex items-start gap-2.5">
-                <div className="w-6 h-6 rounded-lg bg-emerald-900/80 flex items-center justify-center shrink-0 text-amber-300">
-                  <Moon className="w-3.5 h-3.5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] italic font-medium text-emerald-100/90 leading-tight">
-                    "Bersama membangun generasi berakhlak mulia."
-                  </p>
-                  <span className="text-[8px] text-amber-300/80 font-bold block mt-1 whitespace-nowrap">
-                    Pondok Pesantren Al-Asy'ariyah
-                  </span>
-                </div>
-              </div>
-
+            {/* Session Logout */}
+            <div className="p-3 bg-[#051c14] border-t border-[#0d3f2d] shrink-0">
               <button
                 type="button"
                 onClick={() => {

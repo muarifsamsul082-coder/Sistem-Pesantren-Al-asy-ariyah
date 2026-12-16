@@ -4,8 +4,7 @@ import { Download, AlertTriangle } from 'lucide-react';
 export function downloadPrintableHTML(elementId: string, title: string) {
   const element = document.getElementById(elementId);
   if (!element) {
-    console.error(`Element with id ${elementId} not found.`);
-    alert('Elemen dokumen tidak ditemukan.');
+    console.warn(`Element with id ${elementId} not found.`);
     return;
   }
 
@@ -157,8 +156,7 @@ export function PrintGuideAlert() {
 export function downloadPrintableTableHTML(elementId: string, title: string) {
   const element = document.getElementById(elementId);
   if (!element) {
-    console.error(`Element with id ${elementId} not found.`);
-    alert('Elemen dokumen tidak ditemukan.');
+    console.warn(`Element with id ${elementId} not found.`);
     return;
   }
 
@@ -334,8 +332,7 @@ export function downloadPrintableTableHTML(elementId: string, title: string) {
 export function downloadPrintableA4ReceiptHTML(elementId: string, title: string) {
   const element = document.getElementById(elementId);
   if (!element) {
-    console.error(`Element with id ${elementId} not found.`);
-    alert('Elemen dokumen tidak ditemukan.');
+    console.warn(`Element with id ${elementId} not found.`);
     return;
   }
 

@@ -27,10 +27,12 @@ export const StudentBillingReceiptModal: React.FC<StudentBillingReceiptModalProp
 }) => {
   const [selectedStudentId, setSelectedStudentId] = React.useState<string>(student?.id || '');
   const [studentSearch, setStudentSearch] = React.useState<string>('');
+  const [waError, setWaError] = React.useState<string>('');
 
   React.useEffect(() => {
     if (student) {
       setSelectedStudentId(student.id);
+      setWaError('');
     }
   }, [student]);
 
@@ -146,9 +148,10 @@ export const StudentBillingReceiptModal: React.FC<StudentBillingReceiptModalProp
 
   const handleSendWhatsApp = () => {
     if (!activeStudent.parentPhone) {
-      alert('Nomor HP/WhatsApp Wali Santri tidak tersedia dalam data santri.');
+      setWaError('Nomor HP/WhatsApp Wali Santri tidak tersedia dalam data santri.');
       return;
     }
+    setWaError('');
 
     const cleanPhone = activeStudent.parentPhone.replace(/[^0-9]/g, '');
     const targetPhone = cleanPhone.startsWith('0') ? '62' + cleanPhone.slice(1) : cleanPhone;
@@ -289,6 +292,12 @@ export const StudentBillingReceiptModal: React.FC<StudentBillingReceiptModalProp
 
         {/* Scrollable Document Container */}
         <div className="p-3 sm:p-6 flex-1 overflow-y-auto bg-slate-100 print:bg-white print:p-0">
+          {waError && (
+            <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-between gap-2 print:hidden">
+              <span>{waError}</span>
+              <button type="button" onClick={() => setWaError('')} className="text-rose-600 hover:text-rose-900 cursor-pointer"><X className="h-4 w-4" /></button>
+            </div>
+          )}
           <PrintGuideAlert />
 
           {/* Printable A4 Sheet Body */}

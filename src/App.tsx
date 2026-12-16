@@ -110,7 +110,10 @@ import {
   loadServerDeletedIds,
   getDeletedIdsSet,
   syncAlumniWithSupabase,
-  syncExpensesWithSupabase
+  syncExpensesWithSupabase,
+  safeSetLocalStorage,
+  isGraduatedOrEmptyLevel,
+  resolveStudentJenjang
 } from './lib/supabase';
 
 // Helper: parse URL hash into view & tab states
@@ -664,112 +667,80 @@ export default function App() {
     }
     let loadedStudents = rawLoadedStudents.filter((s: any) => s && s.id && !deletedStudentIds.has(s.id) && s.status !== 'Alumni');
 
-    if (isLocalDataRecentlyChanged('students')) {
+    if (isLocalDataRecentlyChanged('students', 15000)) {
       setStudents(loadedStudents);
     } else {
       const seenNis = new Set<string>();
-      let wasModified = false;
       let maleRoomIdx = 0;
       let femaleRoomIdx = 0;
 
       const processedStudents = loadedStudents.map((s: any) => {
         if (!s) return null;
-        let currentNis = s.nis || 'UNTITLED';
+        let currentNis = (s.nis || '').trim();
         let currentKamar = (s.kamar || '').replace(/^Kamar\s+/i, '').trim();
 
-        if (currentKamar !== s.kamar) {
-          wasModified = true;
-        }
-
-        // Check if student's room exists in valid rooms for their gender
-        const validRooms = s.gender === 'Perempuan' ? validFemaleRooms : validMaleRooms;
-        const validRoomsLower = validRooms.map((r: string) => r.toLowerCase().trim());
-
-        if (s.status === 'Aktif') {
-          if (!currentKamar) {
-            if (validRooms.length > 0) {
-              if (s.gender === 'Perempuan') {
-                currentKamar = validFemaleRooms[femaleRoomIdx % validFemaleRooms.length];
-                femaleRoomIdx++;
-              } else {
-                currentKamar = validMaleRooms[maleRoomIdx % validMaleRooms.length];
-                maleRoomIdx++;
-              }
-            } else {
-              currentKamar = s.gender === 'Perempuan' ? 'Az-Zahra 1' : 'Al-Ghazali 1';
-            }
-            wasModified = true;
-          } else if (currentKamar !== 'Luar Pondok' && validRooms.length > 0 && !validRoomsLower.includes(currentKamar.toLowerCase().trim())) {
-            // Only reassign if room list is populated and current room is truly invalid
-            if (s.gender === 'Perempuan') {
-              currentKamar = validFemaleRooms[femaleRoomIdx % validFemaleRooms.length];
-              femaleRoomIdx++;
-            } else {
-              currentKamar = validMaleRooms[maleRoomIdx % validMaleRooms.length];
-              maleRoomIdx++;
-            }
-            wasModified = true;
+        // Only auto-assign room when empty on Aktif students (never overwrite custom/edited room names)
+        if (s.status === 'Aktif' && !currentKamar) {
+          if (s.gender === 'Perempuan') {
+            currentKamar = validFemaleRooms.length > 0
+              ? validFemaleRooms[femaleRoomIdx++ % validFemaleRooms.length]
+              : 'Az-Zahra 1';
+          } else {
+            currentKamar = validMaleRooms.length > 0
+              ? validMaleRooms[maleRoomIdx++ % validMaleRooms.length]
+              : 'Al-Ghazali 1';
           }
         }
 
-        // Ensure NIS is 4 digits
-        let cleanNis = currentNis.replace(/[^0-9]/g, '');
-        if (cleanNis.length !== 4) {
-          const numVal = parseInt(cleanNis, 10);
-          cleanNis = isNaN(numVal) || numVal <= 0 ? '0001' : String(numVal).padStart(4, '0');
-        }
-
-        currentNis = cleanNis;
-
-        // Handle duplicate NIS in 4-digit format
-        while (seenNis.has(currentNis)) {
-          wasModified = true;
-          let numericNis = parseInt(currentNis, 10);
-          if (isNaN(numericNis) || numericNis <= 0) {
-            numericNis = 1;
-          }
-          const nextNum = (numericNis + 1) % 10000;
-          currentNis = String(nextNum).padStart(4, '0');
+        // Only auto-generate 4-digit NIS if completely missing/UNTITLED; keep user-edited NIS intact
+        if (!currentNis || currentNis === 'UNTITLED') {
+          let seq = 1;
+          while (seenNis.has(String(seq).padStart(4, '0'))) seq++;
+          currentNis = String(seq).padStart(4, '0');
         }
         seenNis.add(currentNis);
 
-        let finalClassMadrasah = s.classMadrasah || s.classPagi;
-        let finalClassFormal = s.classFormal || s.classSore;
+        const rawMadrasah = s.classMadrasah !== undefined ? s.classMadrasah : s.classPagi;
+        const rawFormal = s.classFormal !== undefined ? s.classFormal : s.classSore;
 
-        if (!finalClassMadrasah) {
-          if (s.class && /MI/i.test(s.class) && !/MTs/i.test(s.class)) {
-            const miMatch = s.class.match(/(\d+[A-Za-z]?\s*MI(?:\s*Diniyah)?)/i);
-            finalClassMadrasah = (miMatch && miMatch[1]) ? miMatch[1] : '1A MI Diniyah';
-          } else {
-            finalClassMadrasah = '1A MI Diniyah';
-          }
-          wasModified = true;
-        }
+        let finalClassMadrasah = rawMadrasah !== undefined ? String(rawMadrasah).trim() : '';
+        let finalClassFormal = rawFormal !== undefined ? String(rawFormal).trim() : '';
 
-        if (!finalClassFormal) {
-          if (s.class && /SMP|MTS\s*Formal|SMA|MA\s*Formal|SD/i.test(s.class)) {
-            const formMatch = s.class.match(/((?:VII|VIII|IX|X|XII|\d+)\s*(?:SMP|MTS|SMA|MA|SD)(?:\s*Formal)?)/i);
-            if (formMatch && formMatch[1]) {
-              finalClassFormal = formMatch[1];
-              wasModified = true;
-            }
-          }
-          if (!finalClassFormal) {
-            finalClassFormal = 'VII SMP Formal';
-            wasModified = true;
+        if (rawMadrasah === undefined && !finalClassMadrasah && s.class) {
+          if (/MI|Diniyah|MTs\s*Diniyah|Madrasah/i.test(s.class)) {
+            const miMatch = s.class.match(/(\d+[A-Za-z]?\s*(?:MI|Diniyah|MTs)[^•]*)/i);
+            if (miMatch && miMatch[1]) finalClassMadrasah = miMatch[1].trim();
           }
         }
 
-        const compositeClass = (finalClassFormal && finalClassMadrasah)
+        if (rawFormal === undefined && !finalClassFormal && s.class) {
+          if (/SMP|MTS\s*Formal|SMA|MA\b|SMK|SD|Wustha|Ulya/i.test(s.class)) {
+            const formMatch = s.class.match(/((?:VII|VIII|IX|X|XI|XII|\d+)\s*(?:SMP|MTS|SMA|MA|SMK|SD|Wustha|Ulya)(?:\s*Formal)?)/i);
+            if (formMatch && formMatch[1]) finalClassFormal = formMatch[1].trim();
+          }
+        }
+
+        const resolvedJenjang = resolveStudentJenjang({
+          classFormal: finalClassFormal,
+          classMadrasah: finalClassMadrasah,
+          jenjangPendidikan: s.jenjangPendidikan
+        });
+
+        const formalActive = finalClassFormal && !isGraduatedOrEmptyLevel(finalClassFormal);
+        const madrasahActive = finalClassMadrasah && !isGraduatedOrEmptyLevel(finalClassMadrasah);
+        const compositeClass = (formalActive && madrasahActive)
           ? `${finalClassFormal} • ${finalClassMadrasah}`
-          : s.class || `${finalClassFormal || 'Formal'} • ${finalClassMadrasah || 'Madrasah'}`;
+          : (madrasahActive ? finalClassMadrasah : (formalActive ? finalClassFormal : (finalClassFormal || finalClassMadrasah || s.class || '-')));
 
         return {
           ...s,
           nis: currentNis,
           kamar: currentKamar,
-          classMadrasah: finalClassMadrasah || s.classMadrasah,
-          classFormal: finalClassFormal || s.classFormal,
+          classMadrasah: finalClassMadrasah,
+          classPagi: finalClassMadrasah,
+          classFormal: finalClassFormal,
+          classSore: finalClassFormal,
+          jenjangPendidikan: resolvedJenjang,
           class: compositeClass,
           fullName: (s.fullName || '').trim(),
           parentName: (s.parentName || '').trim(),
@@ -779,11 +750,7 @@ export default function App() {
         };
       }).filter(Boolean);
 
-      try {
-        localStorage.setItem('pesantren_students', JSON.stringify(processedStudents));
-      } catch (setErr) {
-        console.error("Failed to save pesantren_students", setErr);
-      }
+      safeSetLocalStorage('pesantren_students', processedStudents);
       setStudents(processedStudents);
     }
 
@@ -973,49 +940,56 @@ export default function App() {
 
       // Sync PPDB from server across devices
       try {
-        const ppdbRes = await fetch('/api/ppdb');
-        if (ppdbRes.ok) {
-          const ppdbJson = await ppdbRes.json();
-          if (ppdbJson && ppdbJson.success && Array.isArray(ppdbJson.ppdb)) {
-            let deletedIds: Set<string>;
-            try {
-              const rawDeleted = JSON.parse(localStorage.getItem('pesantren_deleted_ppdb_ids') || '[]');
-              const rawArchive = JSON.parse(localStorage.getItem('pesantren_ppdb_archive') || '[]');
-              const archiveIds = Array.isArray(rawArchive) ? rawArchive.map((a: any) => a.id) : [];
-              deletedIds = new Set([...rawDeleted, ...archiveIds]);
-            } catch {
-              deletedIds = new Set();
-            }
+        if (isLocalDataRecentlyChanged('ppdb', 15000)) {
+          const deletedIds = getDeletedIdsSet('ppdb');
+          const cleanLocalPpdb = getLocal<PCSBRegistration[]>('pesantren_ppdb', []).filter(p => p && p.id && !deletedIds.has(p.id));
+          fetch('/api/ppdb?replace=true', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cleanLocalPpdb)
+          }).catch(() => {});
+        } else {
+          const ppdbRes = await fetch('/api/ppdb');
+          if (ppdbRes.ok) {
+            const ppdbJson = await ppdbRes.json();
+            if (ppdbJson && ppdbJson.success && Array.isArray(ppdbJson.ppdb)) {
+              let deletedIds: Set<string>;
+              try {
+                const rawDeleted = JSON.parse(localStorage.getItem('pesantren_deleted_ppdb_ids') || '[]');
+                const rawArchive = JSON.parse(localStorage.getItem('pesantren_ppdb_archive') || '[]');
+                const archiveIds = Array.isArray(rawArchive) ? rawArchive.map((a: any) => a.id) : [];
+                deletedIds = new Set([...rawDeleted, ...archiveIds, ...Array.from(getDeletedIdsSet('ppdb'))]);
+              } catch {
+                deletedIds = getDeletedIdsSet('ppdb');
+              }
 
-            const serverPpdb = ppdbJson.ppdb.filter((p: any) => p && p.id && !deletedIds.has(p.id));
-            const rawLocalPpdb = getLocal<PCSBRegistration[]>('pesantren_ppdb', []);
-            const localPpdb = rawLocalPpdb.filter(p => p && p.id && !deletedIds.has(p.id));
-            
-            // If local has new items not on server and not deleted, push them
-            const serverIds = new Set(serverPpdb.map((p: any) => p.id));
-            const unsynced = localPpdb.filter(p => p && p.id && !serverIds.has(p.id) && !deletedIds.has(p.id));
-            if (unsynced.length > 0 && serverPpdb.length > 0) {
-              // Push unsynced items to server
-              unsynced.forEach(item => {
+              const serverPpdb = ppdbJson.ppdb.filter((p: any) => p && p.id && !deletedIds.has(p.id));
+              const rawLocalPpdb = getLocal<PCSBRegistration[]>('pesantren_ppdb', []);
+              const localPpdb = rawLocalPpdb.filter(p => p && p.id && !deletedIds.has(p.id));
+
+              const serverIds = new Set(serverPpdb.map((p: any) => p.id));
+              const unsynced = localPpdb.filter(p => p && p.id && !serverIds.has(p.id) && !deletedIds.has(p.id));
+              if (unsynced.length > 0 && serverPpdb.length > 0) {
+                unsynced.forEach(item => {
+                  fetch('/api/ppdb', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(item)
+                  }).catch(() => {});
+                });
+                const merged = [...serverPpdb, ...unsynced];
+                setPpdbList(merged);
+                safeSetLocalStorage('pesantren_ppdb', merged);
+              } else if (serverPpdb.length > 0 || localPpdb.length === 0) {
+                setPpdbList(serverPpdb);
+                safeSetLocalStorage('pesantren_ppdb', serverPpdb);
+              } else if (localPpdb.length > 0 && serverPpdb.length === 0) {
                 fetch('/api/ppdb', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(item)
+                  body: JSON.stringify(localPpdb)
                 }).catch(() => {});
-              });
-              const merged = [...serverPpdb, ...unsynced];
-              setPpdbList(merged);
-              localStorage.setItem('pesantren_ppdb', JSON.stringify(merged));
-            } else if (serverPpdb.length > 0 || localPpdb.length === 0) {
-              setPpdbList(serverPpdb);
-              localStorage.setItem('pesantren_ppdb', JSON.stringify(serverPpdb));
-            } else if (localPpdb.length > 0 && serverPpdb.length === 0) {
-              // Push local to server to initialize server database
-              fetch('/api/ppdb', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(localPpdb)
-              }).catch(() => {});
+              }
             }
           }
         }
@@ -1034,7 +1008,7 @@ export default function App() {
               localArchive.forEach(item => { if (item && item.id) map.set(item.id, item); });
               serverArchive.forEach((item: any) => { if (item && item.id) map.set(item.id, item); });
               const merged = Array.from(map.values());
-              localStorage.setItem('pesantren_ppdb_archive', JSON.stringify(merged));
+              safeSetLocalStorage('pesantren_ppdb_archive', merged);
             } else if (localArchive.length > 0) {
               fetch('/api/ppdb-archive', {
                 method: 'POST',
@@ -1049,17 +1023,10 @@ export default function App() {
       // Sync Students from server across devices
       try {
         const localStd = getLocal<Student[]>('pesantren_students', []);
-        let deletedStdIds: Set<string>;
-        try {
-          const rawDel = JSON.parse(localStorage.getItem('pesantren_deleted_student_ids') || '[]');
-          deletedStdIds = new Set(Array.isArray(rawDel) ? rawDel : []);
-        } catch {
-          deletedStdIds = new Set();
-        }
+        const deletedStdIds = getDeletedIdsSet('students');
 
-        if (isLocalDataRecentlyChanged('students')) {
-          // If recently changed locally, push local students to server rather than overwriting
-          const cleanLocal = localStd.filter(s => s && s.id && !deletedStdIds.has(s.id));
+        if (isLocalDataRecentlyChanged('students', 15000)) {
+          const cleanLocal = localStd.filter(s => s && s.id && !deletedStdIds.has(s.id) && s.status !== 'Alumni' && s.status !== 'Berhenti');
           fetch('/api/students', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1070,11 +1037,16 @@ export default function App() {
           if (stdRes.ok) {
             const stdJson = await stdRes.json();
             if (stdJson && stdJson.success && Array.isArray(stdJson.students)) {
-              const serverStd = stdJson.students.filter((s: any) => s && s.id && !deletedStdIds.has(s.id) && s.status !== 'Alumni' && s.status !== 'Berhenti');
+              const serverStd = stdJson.students
+                .filter((s: any) => s && s.id && !deletedStdIds.has(s.id) && s.status !== 'Alumni' && s.status !== 'Berhenti')
+                .map((s: any) => ({
+                  ...s,
+                  jenjangPendidikan: resolveStudentJenjang(s)
+                }));
 
               if (serverStd.length > 0) {
                 setStudents(serverStd);
-                localStorage.setItem('pesantren_students', JSON.stringify(serverStd));
+                safeSetLocalStorage('pesantren_students', serverStd);
               } else if (localStd.length > 0 && isLocalDataRecentlyChanged('students', 15000)) {
                 const cleanLocal = localStd.filter(s => s && s.id && !deletedStdIds.has(s.id) && s.status !== 'Alumni' && s.status !== 'Berhenti');
                 if (cleanLocal.length > 0) {
@@ -1095,7 +1067,7 @@ export default function App() {
         const localBills = getLocal<Bill[]>('pesantren_bills', []);
         const deletedBillIds = getDeletedIdsSet('bills');
 
-        if (isLocalDataRecentlyChanged('bills')) {
+        if (isLocalDataRecentlyChanged('bills', 15000)) {
           const cleanLocalBills = localBills.filter(b => b && b.id && !deletedBillIds.has(b.id));
           fetch('/api/bills', {
             method: 'POST',
@@ -1108,9 +1080,9 @@ export default function App() {
             const billsJson = await billsRes.json();
             if (billsJson && billsJson.success && Array.isArray(billsJson.bills)) {
               const serverBills = billsJson.bills.filter((b: any) => b && b.id && !deletedBillIds.has(b.id));
-              if (serverBills.length > 0) {
+              if (serverBills.length > 0 || localBills.length === 0) {
                 setBills(serverBills);
-                localStorage.setItem('pesantren_bills', JSON.stringify(serverBills));
+                safeSetLocalStorage('pesantren_bills', serverBills);
               } else if (localBills.length > 0 && isLocalDataRecentlyChanged('bills', 15000)) {
                 const cleanLocal = localBills.filter(b => b && b.id && !deletedBillIds.has(b.id));
                 if (cleanLocal.length > 0) {
@@ -1126,29 +1098,102 @@ export default function App() {
         }
       } catch (e) {}
 
+      // Sync Rooms from server across devices
+      try {
+        const localRooms = getLocal<Room[]>('pesantren_rooms', []);
+        const deletedRoomIds = getDeletedIdsSet('rooms');
+        if (isLocalDataRecentlyChanged('rooms', 15000)) {
+          const cleanLocalRooms = localRooms.filter(r => r && r.id && !deletedRoomIds.has(r.id));
+          fetch('/api/rooms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cleanLocalRooms)
+          }).catch(() => {});
+        } else {
+          const rmRes = await fetch('/api/rooms');
+          if (rmRes.ok) {
+            const rmJson = await rmRes.json();
+            if (rmJson && rmJson.success && Array.isArray(rmJson.rooms)) {
+              const serverRooms = rmJson.rooms.filter((r: any) => r && r.id && !deletedRoomIds.has(r.id));
+              if (serverRooms.length > 0) {
+                setRooms(serverRooms);
+                safeSetLocalStorage('pesantren_rooms', serverRooms);
+              }
+            }
+          }
+        }
+      } catch (e) {}
+
+      // Sync News & Announcements from server across devices
+      try {
+        const deletedNewsIds = getDeletedIdsSet('news');
+        if (isLocalDataRecentlyChanged('news', 15000)) {
+          const cleanLocalNews = getLocal<News[]>('pesantren_news', []).filter(n => n && n.id && !deletedNewsIds.has(n.id));
+          fetch('/api/news', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cleanLocalNews)
+          }).catch(() => {});
+        } else {
+          const nRes = await fetch('/api/news');
+          if (nRes.ok) {
+            const nJson = await nRes.json();
+            if (nJson && nJson.success && Array.isArray(nJson.news)) {
+              const serverNews = nJson.news.filter((n: any) => n && n.id && !deletedNewsIds.has(n.id));
+              if (serverNews.length > 0) {
+                setNews(serverNews);
+                safeSetLocalStorage('pesantren_news', serverNews);
+              }
+            }
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const deletedAnnIds = getDeletedIdsSet('announcements');
+        if (isLocalDataRecentlyChanged('announcements', 15000)) {
+          const cleanLocalAnn = getLocal<Announcement[]>('pesantren_announcements', []).filter(a => a && a.id && !deletedAnnIds.has(a.id));
+          fetch('/api/announcements', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cleanLocalAnn)
+          }).catch(() => {});
+        } else {
+          const aRes = await fetch('/api/announcements');
+          if (aRes.ok) {
+            const aJson = await aRes.json();
+            if (aJson && aJson.success && Array.isArray(aJson.announcements)) {
+              const serverAnn = aJson.announcements.filter((a: any) => a && a.id && !deletedAnnIds.has(a.id));
+              if (serverAnn.length > 0) {
+                setAnnouncements(serverAnn);
+                safeSetLocalStorage('pesantren_announcements', serverAnn);
+              }
+            }
+          }
+        }
+      } catch (e) {}
+
       // Sync Alumni from server across devices (separated database)
       try {
         const localAlumni = getLocal<Student[]>('pesantren_alumni', []);
         const deletedAlumniIds = getDeletedIdsSet('alumni');
 
-        const almRes = await fetch('/api/alumni');
-        if (almRes.ok) {
-          const almJson = await almRes.json();
-          if (almJson && almJson.success && Array.isArray(almJson.alumni)) {
-            const serverAlumni = almJson.alumni.filter((a: any) => a && a.id && !deletedAlumniIds.has(a.id));
-            if (serverAlumni.length > 0) {
-              localStorage.setItem('pesantren_alumni', JSON.stringify(serverAlumni));
-            } else if (localAlumni.length > 0 && isLocalDataRecentlyChanged('alumni', 15000)) {
-              const cleanLocalAlumni = localAlumni.filter(a => a && a.id && !deletedAlumniIds.has(a.id));
-              if (cleanLocalAlumni.length > 0) {
-                fetch('/api/alumni', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(cleanLocalAlumni)
-                }).catch(() => {});
+        if (isLocalDataRecentlyChanged('alumni', 15000)) {
+          const cleanLocalAlumni = localAlumni.filter(a => a && a.id && !deletedAlumniIds.has(a.id));
+          fetch('/api/alumni', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ replace: true, alumni: cleanLocalAlumni })
+          }).catch(() => {});
+        } else {
+          const almRes = await fetch('/api/alumni');
+          if (almRes.ok) {
+            const almJson = await almRes.json();
+            if (almJson && almJson.success && Array.isArray(almJson.alumni)) {
+              const serverAlumni = almJson.alumni.filter((a: any) => a && a.id && !deletedAlumniIds.has(a.id));
+              if (serverAlumni.length > 0 || localAlumni.length === 0) {
+                safeSetLocalStorage('pesantren_alumni', serverAlumni);
               }
-            } else {
-              localStorage.setItem('pesantren_alumni', '[]');
             }
           }
         }
@@ -1159,24 +1204,22 @@ export default function App() {
         const localExpenses = getLocal<any[]>('pesantren_financial_expenses', []);
         const deletedExpIds = getDeletedIdsSet('expenses');
 
-        const expRes = await fetch('/api/financial-expenses');
-        if (expRes.ok) {
-          const expJson = await expRes.json();
-          if (expJson && expJson.success && Array.isArray(expJson.expenses)) {
-            const serverExpenses = expJson.expenses.filter((e: any) => e && e.id && !deletedExpIds.has(e.id));
-            if (serverExpenses.length > 0) {
-              localStorage.setItem('pesantren_financial_expenses', JSON.stringify(serverExpenses));
-            } else if (localExpenses.length > 0 && isLocalDataRecentlyChanged('expenses', 15000)) {
-              const cleanLocalExp = localExpenses.filter(e => e && e.id && !deletedExpIds.has(e.id));
-              if (cleanLocalExp.length > 0) {
-                fetch('/api/financial-expenses', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(cleanLocalExp)
-                }).catch(() => {});
+        if (isLocalDataRecentlyChanged('expenses', 15000)) {
+          const cleanLocalExp = localExpenses.filter(e => e && e.id && !deletedExpIds.has(e.id));
+          fetch('/api/financial-expenses', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ replace: true, expenses: cleanLocalExp })
+          }).catch(() => {});
+        } else {
+          const expRes = await fetch('/api/financial-expenses');
+          if (expRes.ok) {
+            const expJson = await expRes.json();
+            if (expJson && expJson.success && Array.isArray(expJson.expenses)) {
+              const serverExpenses = expJson.expenses.filter((e: any) => e && e.id && !deletedExpIds.has(e.id));
+              if (serverExpenses.length > 0 || localExpenses.length === 0) {
+                safeSetLocalStorage('pesantren_financial_expenses', serverExpenses);
               }
-            } else {
-              localStorage.setItem('pesantren_financial_expenses', '[]');
             }
           }
         }
@@ -1184,41 +1227,46 @@ export default function App() {
 
       // Sync Staff Users from server across devices
       try {
-        const staffRes = await fetch('/api/staff-users');
-        if (staffRes.ok) {
-          const staffJson = await staffRes.json();
-          if (staffJson && staffJson.success && Array.isArray(staffJson.staffUsers) && staffJson.staffUsers.length > 0) {
-            const localStaff = getLocal<any[]>('pesantren_staff_users', []);
-            const map = new Map<string, any>();
-            localStaff.forEach(u => { if (u && u.email) map.set(u.email.toLowerCase(), u); });
-            staffJson.staffUsers.forEach((u: any) => { 
-              if (u && u.email) {
-                map.set(u.email.toLowerCase(), u);
-                // Also cache name to local storage so device immediately shows resolved name
-                const resolvedName = u.fullName || u.name;
-                if (resolvedName) {
-                  localStorage.setItem('staff_custom_name_' + u.email.toLowerCase(), resolvedName);
-                  if (u.role === 'admin') {
-                    localStorage.setItem('admin_custom_name_' + u.email.toLowerCase(), resolvedName);
+        const deletedStaffIds = getDeletedIdsSet('staff_users');
+        if (isLocalDataRecentlyChanged('staff_users', 15000)) {
+          const localStaff = getLocal<any[]>('pesantren_staff_users', []).filter(u => u && (!u.id || !deletedStaffIds.has(u.id)));
+          fetch('/api/staff-users?replace=true', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(localStaff)
+          }).catch(() => {});
+        } else {
+          const staffRes = await fetch('/api/staff-users');
+          if (staffRes.ok) {
+            const staffJson = await staffRes.json();
+            if (staffJson && staffJson.success && Array.isArray(staffJson.staffUsers)) {
+              const serverUsers = staffJson.staffUsers.filter((u: any) => u && (!u.id || !deletedStaffIds.has(u.id)));
+              if (serverUsers.length > 0) {
+                serverUsers.forEach((u: any) => {
+                  if (u && u.email) {
+                    const resolvedName = u.fullName || u.name;
+                    if (resolvedName) {
+                      localStorage.setItem('staff_custom_name_' + u.email.toLowerCase(), resolvedName);
+                      if (u.role === 'admin') {
+                        localStorage.setItem('admin_custom_name_' + u.email.toLowerCase(), resolvedName);
+                      }
+                    }
+                  }
+                });
+                safeSetLocalStorage('pesantren_staff_users', serverUsers);
+
+                const currentSess = getLocal<any>('pesantren_session', null);
+                if (currentSess && currentSess.email) {
+                  const matched = serverUsers.find((u: any) => u.email.toLowerCase() === currentSess.email.toLowerCase());
+                  if (matched && (matched.fullName || matched.name) && currentSess.fullName !== (matched.fullName || matched.name)) {
+                    const updatedSess = { ...currentSess, fullName: matched.fullName || matched.name };
+                    setSession(updatedSess);
+                    safeSetLocalStorage('pesantren_session', updatedSess);
                   }
                 }
-              }
-            });
-            const merged = Array.from(map.values());
-            localStorage.setItem('pesantren_staff_users', JSON.stringify(merged));
-            
-            // Check if current user session needs updated name
-            const currentSess = getLocal<any>('pesantren_session', null);
-            if (currentSess && currentSess.email) {
-              const matched = merged.find(u => u.email.toLowerCase() === currentSess.email.toLowerCase());
-              if (matched && (matched.fullName || matched.name) && currentSess.fullName !== (matched.fullName || matched.name)) {
-                const updatedSess = { ...currentSess, fullName: matched.fullName || matched.name };
-                setSession(updatedSess);
-                localStorage.setItem('pesantren_session', JSON.stringify(updatedSess));
+                window.dispatchEvent(new Event('pesantren_staff_users_updated'));
               }
             }
-            
-            window.dispatchEvent(new Event('pesantren_staff_users_updated'));
           }
         }
       } catch (e) {}
@@ -1234,7 +1282,7 @@ export default function App() {
               if (configs[dept]) {
                 const existing = getLocal<any>(`${dept}_config`, {});
                 const merged = { ...existing, ...configs[dept] };
-                localStorage.setItem(`${dept}_config`, JSON.stringify(merged));
+                safeSetLocalStorage(`${dept}_config`, merged);
                 if (merged.name) {
                   localStorage.setItem(`staff_custom_name_${dept}@alasyariyah.sch.id`, merged.name);
                 }
@@ -1248,15 +1296,48 @@ export default function App() {
       // Sync Donations from server across devices
       try {
         const delDonations = getDeletedIdsSet('donations');
-        const donRes = await fetch('/api/donations');
-        if (donRes.ok) {
-          const donJson = await donRes.json();
-          if (donJson && donJson.success && Array.isArray(donJson.donations)) {
-            const serverDonations = donJson.donations.filter((d: any) => d && d.id && !delDonations.has(d.id));
-            setDonations(serverDonations);
-            try {
-              localStorage.setItem('pesantren_donations', JSON.stringify(serverDonations));
-            } catch (e) {}
+        if (isLocalDataRecentlyChanged('donations', 15000)) {
+          const localDonations = getLocal<DonationRecord[]>('pesantren_donations', []).filter(d => d && d.id && !delDonations.has(d.id));
+          fetch('/api/donations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ replace: true, donations: localDonations })
+          }).catch(() => {});
+        } else {
+          const donRes = await fetch('/api/donations');
+          if (donRes.ok) {
+            const donJson = await donRes.json();
+            if (donJson && donJson.success && Array.isArray(donJson.donations)) {
+              const serverDonations = donJson.donations.filter((d: any) => d && d.id && !delDonations.has(d.id));
+              if (serverDonations.length > 0 || getLocal<DonationRecord[]>('pesantren_donations', []).length === 0) {
+                setDonations(serverDonations);
+                safeSetLocalStorage('pesantren_donations', serverDonations);
+              }
+            }
+          }
+        }
+      } catch (e) {}
+
+      // Sync Academic Events from server across devices
+      try {
+        const delEvents = getDeletedIdsSet('events');
+        if (isLocalDataRecentlyChanged('events', 15000)) {
+          const localEvents = getLocal<any[]>('pesantren_events', []).filter(ev => ev && ev.id && !delEvents.has(ev.id));
+          fetch('/api/events', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(localEvents)
+          }).catch(() => {});
+        } else {
+          const evRes = await fetch('/api/events');
+          if (evRes.ok) {
+            const evJson = await evRes.json();
+            if (evJson && evJson.success && Array.isArray(evJson.events)) {
+              const serverEvents = evJson.events.filter((ev: any) => ev && ev.id && !delEvents.has(ev.id));
+              if (serverEvents.length > 0) {
+                safeSetLocalStorage('pesantren_events', serverEvents);
+              }
+            }
           }
         }
       } catch (e) {}
@@ -1408,9 +1489,13 @@ export default function App() {
 
     setupSupabaseAndSync();
 
+    let dbSyncTimeout: any = null;
     const handleStorageChange = () => {
       loadLocalDatabase();
-      refreshCloudData();
+      if (dbSyncTimeout) clearTimeout(dbSyncTimeout);
+      dbSyncTimeout = setTimeout(() => {
+        refreshCloudData();
+      }, 350);
     };
 
     let broadcastSyncChannel: BroadcastChannel | null = null;

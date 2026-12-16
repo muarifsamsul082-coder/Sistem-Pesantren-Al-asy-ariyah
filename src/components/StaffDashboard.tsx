@@ -386,25 +386,25 @@ export default function StaffDashboard({
   };
 
   // Persist students helper
-  const persistStudents = (updated: Student[]) => {
-    setStudents(updated);
+  const persistStudents = async (updated: Student[]) => {
     markLocalDataChanged('students');
+    setStudents(updated);
     try {
       localStorage.setItem('pesantren_students', JSON.stringify(updated));
     } catch (e) {
       console.error("Local storage error:", e);
     }
-    fetch('/api/students', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updated)
-    }).catch(e => console.warn("Server sync students error:", e));
-    if (isSupabaseConfigured()) {
-      pushAllStudentsToSupabase(updated).catch(e => console.error("Cloud push students error:", e));
-    }
-    setTimeout(() => {
-      window.dispatchEvent(new Event('pesantren_db_sync'));
-    }, 0);
+    await Promise.allSettled([
+      fetch('/api/students', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      }).catch(e => console.warn("Server sync students error:", e)),
+      isSupabaseConfigured()
+        ? pushAllStudentsToSupabase(updated).catch(e => console.error("Cloud push students error:", e))
+        : Promise.resolve()
+    ]);
+    window.dispatchEvent(new Event('pesantren_db_sync'));
   };
 
   // ============================================================================
@@ -529,7 +529,7 @@ export default function StaffDashboard({
   const handleSaveRecord = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudentForInput) {
-      alert('Silakan pilih data santri terlebih dahulu.');
+      triggerToast('Silakan pilih data santri terlebih dahulu.');
       return;
     }
 
@@ -775,7 +775,7 @@ export default function StaffDashboard({
   // Delete Log with confirmation
   const [deleteConfirmTarget, setDeleteConfirmTarget] = React.useState<{ id: string; studentId: string; type: 'security' | 'discipline' | 'health' } | null>(null);
 
-  const executeDeleteLog = () => {
+  const executeDeleteLog = async () => {
     if (!deleteConfirmTarget) return;
     const { id, studentId, type } = deleteConfirmTarget;
     let targetName = '';
@@ -790,7 +790,7 @@ export default function StaffDashboard({
       }
       return { ...s, healthLogs: (s.healthLogs || []).filter(l => l.id !== id) };
     });
-    persistStudents(updated);
+    await persistStudents(updated);
 
     recordStaffAuditLog({
       actorName: deptName || session.fullName || `Petugas ${role}`,

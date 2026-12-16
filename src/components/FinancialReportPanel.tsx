@@ -36,6 +36,7 @@ import {
   markIdAsDeleted,
   getDeletedIdsSet,
   markLocalDataChanged,
+  safeSetLocalStorage,
   isSupabaseConfigured 
 } from '../lib/supabase';
 
@@ -541,19 +542,20 @@ export default function FinancialReportPanel({
   };
 
   // Handle Save Expense (Add or Edit)
-  const handleSaveExpense = (e: React.FormEvent) => {
+  const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!expAmount || expAmount <= 0) {
-      alert('Masukkan nominal pengeluaran yang valid.');
+      showAlert('danger', 'Masukkan nominal pengeluaran yang valid.');
       return;
     }
     if (!expDescription.trim()) {
-      alert('Tuliskan keterangan keperluan pengeluaran.');
+      showAlert('danger', 'Tuliskan keterangan keperluan pengeluaran.');
       return;
     }
 
     if (editingExpense) {
       // Update existing expense
+      markLocalDataChanged('expenses');
       const updatedExp: FinancialExpense = {
         ...editingExpense,
         bendaharaType: expBendaharaType,
@@ -568,20 +570,20 @@ export default function FinancialReportPanel({
 
       setExpenses(prev => {
         const next = prev.map(item => item.id === editingExpense.id ? updatedExp : item);
-        try {
-          localStorage.setItem('pesantren_financial_expenses', JSON.stringify(next));
-        } catch (e) {}
+        safeSetLocalStorage('pesantren_financial_expenses', next);
         return next;
       });
 
       // Synchronize with server multi-device storage
-      fetch('/api/financial-expenses', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedExp)
-      }).catch(console.error);
-
-      pushExpenseToSupabase(updatedExp).catch(console.error);
+      await Promise.allSettled([
+        fetch('/api/financial-expenses', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedExp)
+        }).catch(console.error),
+        pushExpenseToSupabase(updatedExp).catch(console.error)
+      ]);
+      window.dispatchEvent(new Event('pesantren_db_sync'));
 
       logAdminActivity(
         'PENGELUARAN_KAS',
@@ -601,6 +603,7 @@ export default function FinancialReportPanel({
     }
 
     // Create new expense
+    markLocalDataChanged('expenses');
     const newExp: FinancialExpense = {
       id: `exp-${Date.now()}`,
       bendaharaType: expBendaharaType,
@@ -616,20 +619,20 @@ export default function FinancialReportPanel({
 
     setExpenses(prev => {
       const next = [newExp, ...prev];
-      try {
-        localStorage.setItem('pesantren_financial_expenses', JSON.stringify(next));
-      } catch (e) {}
+      safeSetLocalStorage('pesantren_financial_expenses', next);
       return next;
     });
 
     // Synchronize with server multi-device storage
-    fetch('/api/financial-expenses', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newExp)
-    }).catch(console.error);
-
-    pushExpenseToSupabase(newExp).catch(console.error);
+    await Promise.allSettled([
+      fetch('/api/financial-expenses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newExp)
+      }).catch(console.error),
+      pushExpenseToSupabase(newExp).catch(console.error)
+    ]);
+    window.dispatchEvent(new Event('pesantren_db_sync'));
 
     logAdminActivity(
       'PENGELUARAN_KAS',
@@ -697,7 +700,7 @@ export default function FinancialReportPanel({
       const compressed = await compressImage(file, 900, 1200, 0.8);
       setExpReceiptUrl(compressed);
     } catch (err) {
-      alert('Gagal memproses gambar bukti.');
+      showAlert('danger', 'Gagal memproses gambar bukti.');
     } finally {
       setIsUploadingReceipt(false);
     }

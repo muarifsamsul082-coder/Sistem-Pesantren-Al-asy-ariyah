@@ -1591,6 +1591,7 @@ export type TrackedDataType =
   | 'financial_expenses'
   | 'staff_users'
   | 'officials'
+  | 'donations'
   | (string & {});
 
 export function markLocalDataChanged(key: TrackedDataType): void {
@@ -1599,11 +1600,76 @@ export function markLocalDataChanged(key: TrackedDataType): void {
 
 export function isLocalDataRecentlyChanged(
   key: TrackedDataType,
-  thresholdMs = 12000
+  thresholdMs = 15000
 ): boolean {
   const t = localMutationTimestamps[key];
   if (!t) return false;
   return (Date.now() - t) < thresholdMs;
+}
+
+export function safeSetLocalStorage(key: string, value: any): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+  try {
+    localStorage.setItem(key, serialized);
+    return true;
+  } catch (err) {
+    console.warn(`[safeSetLocalStorage] Storage quota issue on ${key}:`, err);
+    return false;
+  }
+}
+
+export function isGraduatedOrEmptyLevel(val?: string): boolean {
+  const v = String(val || '').trim();
+  if (!v || v === '-' || v === '–' || v === '—') return true;
+  return /(lulus|tamat|alumni|tidak\s*(ada|sekolah)|non[-\s]*aktif|^none$|^kosong$)/i.test(v);
+}
+
+export function classifyFormalLevel(formal?: string): 'SMP' | 'SMA' | string {
+  const v = String(formal || '').trim();
+  if (!v || isGraduatedOrEmptyLevel(v)) return '';
+  if (/(wustha|wustho|smp|mts|\b(vii|viii|ix|7|8|9)\b)/i.test(v)) return 'SMP';
+  if (/(ulya|sma|smk|\bma\b|\b(x|xi|xii|10|11|12)\b)/i.test(v)) return 'SMA';
+  if (/(\bsd\b|\bmi\b|\b(i|ii|iii|iv|v|vi|1|2|3|4|5|6)\b)/i.test(v)) return 'SD';
+  return v.replace(/\s*Formal$/i, '').trim() || 'Sekolah Formal';
+}
+
+export function resolveStudentJenjang(student: {
+  classFormal?: string;
+  classSore?: string;
+  classMadrasah?: string;
+  classPagi?: string;
+  jenjangPendidikan?: string;
+  jenjang?: string;
+}): string {
+  const rawFormal = (student.classFormal ?? student.classSore ?? '').trim();
+  const rawMadrasah = (student.classMadrasah ?? student.classPagi ?? '').trim();
+
+  const formalMissing = isGraduatedOrEmptyLevel(rawFormal);
+  const madrasahMissing = isGraduatedOrEmptyLevel(rawMadrasah);
+  const formalLabel = classifyFormalLevel(rawFormal);
+
+  // Madrasah aktif + Formal kosong/Lulus -> tampilkan Madrasah
+  if (!madrasahMissing && formalMissing) {
+    return 'Madrasah';
+  }
+
+  // Madrasah Lulus/kosong + Formal aktif -> hanya tampilkan sekolah formalnya saja
+  if (madrasahMissing && !formalMissing) {
+    return formalLabel || rawFormal;
+  }
+
+  // Keduanya aktif -> Madrasah + SMP / Madrasah + SMA / dll
+  if (!madrasahMissing && !formalMissing) {
+    if (formalLabel === 'SMP') return 'Madrasah + SMP';
+    if (formalLabel === 'SMA') return 'Madrasah + SMA';
+    return `Madrasah + ${formalLabel}`;
+  }
+
+  // Fallback jika keduanya kosong/belum diisi
+  const saved = (student.jenjangPendidikan || student.jenjang || '').trim();
+  if (saved === 'Madrasah saja') return 'Madrasah';
+  return saved || 'Madrasah';
 }
 
 // ------------------------------------------------------------------------------
@@ -1857,8 +1923,9 @@ export function formatStudentToSupabasePayload(s: Student) {
     class_name: compositeClass,
     class_pagi: s.classMadrasah || s.classPagi || null,
     class_sore: s.classFormal || s.classSore || null,
-    class_madrasah: s.classMadrasah || s.classPagi || null,
-    class_formal: s.classFormal || s.classSore || null,
+    class_madrasah: s.classMadrasah !== undefined ? (s.classMadrasah || null) : (s.classPagi || null),
+    class_formal: s.classFormal !== undefined ? (s.classFormal || null) : (s.classSore || null),
+    jenjang_pendidikan: s.jenjangPendidikan || resolveStudentJenjang(s),
     akun_madrasah: s.akunMadrasah || null,
     parent_name: s.parentName || null,
     parent_phone: s.parentPhone || null,
@@ -2110,7 +2177,9 @@ export async function hardDeleteFromSupabase(
     news: 'news',
     announcements: 'announcements',
     events: 'events',
-    settings: 'settings'
+    settings: 'settings',
+    staff_users: 'staff_users',
+    donations: 'donations'
   };
   const trackedKey = trackedMap[normEntity];
   if (trackedKey) {
@@ -2122,7 +2191,7 @@ export async function hardDeleteFromSupabase(
     ids.forEach(id => markIdAsDeleted(normEntity, id));
   }
 
-  // 3. Dispatch deletion to backend server endpoints
+  // 3. Dispatch deletion to backend server endpoints and await completion
   const apiRouteMap: Record<string, string> = {
     students: 'students',
     bills: 'bills',
@@ -2134,15 +2203,16 @@ export async function hardDeleteFromSupabase(
     news: 'news',
     announcements: 'announcements',
     events: 'events',
-    staff_users: 'staff-users'
+    staff_users: 'staff-users',
+    donations: 'donations'
   };
   const apiRoute = apiRouteMap[normEntity];
   if (apiRoute) {
-    ids.forEach(id => {
-      try {
-        fetch(`/api/${apiRoute}/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
-      } catch (e) {}
-    });
+    await Promise.all(
+      ids.map(id =>
+        fetch(`/api/${apiRoute}/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {})
+      )
+    );
   }
 
   // 4. Supabase direct DELETE operation
@@ -2239,8 +2309,8 @@ export async function syncStudentsWithSupabase(studentsList: Student[]): Promise
 
   if (!client) return cleanLocalList;
 
-  // If local data was modified in this browser session in the last 6 seconds, push local list to remote
-  if (isLocalDataRecentlyChanged('students', 6000)) {
+  // If local data was modified in this browser session in the last 15 seconds, push local list to remote
+  if (isLocalDataRecentlyChanged('students', 15000)) {
     pushAllStudentsToSupabase(cleanLocalList).catch(e => console.error('Auto-push recent students error:', e));
     return cleanLocalList;
   }
@@ -2281,22 +2351,26 @@ export async function syncStudentsWithSupabase(studentsList: Student[]): Promise
       cleanLocalList.forEach(s => { if (s && s.id) localMap.set(s.id, s); });
 
       const remoteMapped: Student[] = activeRemoteData.map((item: any) => {
-        const cFormal = item.class_formal || item.class_sore || '';
-        const cMadrasah = item.class_madrasah || item.class_pagi || '';
-        const cComposite = item.class || item.class_name || (cFormal && cMadrasah ? `${cFormal} • ${cMadrasah}` : cMadrasah || cFormal || '-');
-
         const local = localMap.get(item.id);
+        const cFormal = (item.class_formal !== undefined && item.class_formal !== null)
+          ? item.class_formal
+          : ((item.class_sore !== undefined && item.class_sore !== null) ? item.class_sore : (local ? (local.classFormal || '') : ''));
+        const cMadrasah = (item.class_madrasah !== undefined && item.class_madrasah !== null)
+          ? item.class_madrasah
+          : ((item.class_pagi !== undefined && item.class_pagi !== null) ? item.class_pagi : (local ? (local.classMadrasah || '') : ''));
+        const cComposite = item.class || item.class_name || (cFormal && cMadrasah ? `${cFormal} • ${cMadrasah}` : cMadrasah || cFormal || '-');
 
         return {
           id: item.id,
           nis: item.nis || (local ? local.nis : ''),
           fullName: item.full_name || item.name || (local ? local.fullName : ''),
           gender: (item.gender as any) || (local ? local.gender : 'Laki-laki'),
-          classPagi: cMadrasah || (local ? local.classPagi : ''),
-          classSore: cFormal || (local ? local.classSore : ''),
+          classPagi: cMadrasah,
+          classSore: cFormal,
           class: cComposite || (local ? local.class : '-'),
-          classMadrasah: cMadrasah || (local ? local.classMadrasah : ''),
-          classFormal: cFormal || (local ? local.classFormal : ''),
+          classMadrasah: cMadrasah,
+          classFormal: cFormal,
+          jenjangPendidikan: item.jenjang_pendidikan || (local ? local.jenjangPendidikan : undefined) || resolveStudentJenjang({ classFormal: cFormal, classMadrasah: cMadrasah }),
           akunMadrasah: item.akun_madrasah !== undefined ? item.akun_madrasah : (local ? local.akunMadrasah : undefined),
           parentName: item.parent_name !== undefined ? (item.parent_name || '') : (local ? local.parentName : ''),
           parentPhone: item.parent_phone || item.phone || (local ? local.parentPhone : ''),
@@ -2745,7 +2819,7 @@ export function formatBillToSupabasePayload(b: Bill) {
 export async function syncBillsWithSupabase(billsList: Bill[]): Promise<Bill[]> {
   const client = getSupabaseClient();
   if (!client) return billsList;
-  if (isLocalDataRecentlyChanged('bills', 6000)) {
+  if (isLocalDataRecentlyChanged('bills', 15000)) {
     pushAllBillsToSupabase(billsList).catch(e => console.error('Auto-push recent bills error:', e));
     return billsList;
   }
@@ -3271,44 +3345,53 @@ export async function pushAllOfficialsToSupabase(s: PortalSettings): Promise<voi
 // ACADEMIC EVENTS / AGENDA SYNC & PUSH
 // ------------------------------------------------------------------------------
 export async function syncEventsWithSupabase(eventsList: AcademicEvent[]): Promise<AcademicEvent[]> {
+  const deletedIds = getDeletedIdsSet('events');
+  const cleanLocal = (eventsList || []).filter(ev => ev && ev.id && !deletedIds.has(ev.id));
   const client = getSupabaseClient();
-  if (!client) return eventsList;
-  if (isLocalDataRecentlyChanged('events')) {
-    pushAllEventsToSupabase(eventsList).catch(e => console.error('Auto-push recent events error:', e));
-    return eventsList;
+  if (!client) return cleanLocal;
+  if (isLocalDataRecentlyChanged('events', 15000)) {
+    pushAllEventsToSupabase(cleanLocal).catch(e => console.error('Auto-push recent events error:', e));
+    return cleanLocal;
   }
 
   try {
     const { data, error } = await client.from('events').select('*');
     if (error) {
       console.warn('Error fetching events from Supabase:', error);
-      return eventsList;
+      return cleanLocal;
     }
     if (data && data.length > 0) {
-      const remoteMapped: AcademicEvent[] = data.map((item: any) => ({
-        id: item.id,
-        title: item.title,
-        description: item.description || '',
-        startDate: item.start_date,
-        endDate: item.end_date,
-        category: (item.category as any) || 'kegiatan',
-        location: item.location || '',
-        confirmed: Boolean(item.confirmed)
-      }));
+      const staleInRemote = data.filter((item: any) => item && item.id && deletedIds.has(item.id));
+      if (staleInRemote.length > 0) {
+        await hardDeleteFromSupabase('events', staleInRemote.map((item: any) => item.id), { skipLocalTrack: true });
+      }
 
-      const missingInRemote = eventsList.filter(l => !data.some((r: any) => r.id === l.id));
-      if (missingInRemote.length > 0) {
+      const remoteMapped: AcademicEvent[] = data
+        .filter((item: any) => item && item.id && !deletedIds.has(item.id))
+        .map((item: any) => ({
+          id: item.id,
+          title: item.title,
+          description: item.description || '',
+          startDate: item.start_date,
+          endDate: item.end_date,
+          category: (item.category as any) || 'kegiatan',
+          location: item.location || '',
+          confirmed: Boolean(item.confirmed)
+        }));
+
+      const missingInRemote = cleanLocal.filter(l => !data.some((r: any) => r.id === l.id));
+      if (missingInRemote.length > 0 && isLocalDataRecentlyChanged('events', 15000)) {
         await pushAllEventsToSupabase(missingInRemote);
         return [...remoteMapped, ...missingInRemote];
       }
       return remoteMapped;
-    } else if (eventsList.length > 0) {
-      await pushAllEventsToSupabase(eventsList);
+    } else if (cleanLocal.length > 0 && isLocalDataRecentlyChanged('events', 15000)) {
+      await pushAllEventsToSupabase(cleanLocal);
     }
   } catch (err) {
     console.error('Error syncing events with Supabase:', err);
   }
-  return eventsList;
+  return cleanLocal;
 }
 
 export async function pushEventToSupabase(evt: AcademicEvent): Promise<void> {
@@ -3404,57 +3487,71 @@ export async function pushStaffConfigToSupabase(role: string, config: { name: st
 // STAFF USERS SYNC & PUSH (AKUN PENGURUS & MENU PERSETUJUAN)
 // ------------------------------------------------------------------------------
 export async function syncStaffUsersWithSupabase(localStaff: StaffUserItem[]): Promise<StaffUserItem[]> {
+  const deletedIds = getDeletedIdsSet('staff_users');
+  const cleanLocal = (localStaff || []).filter(u => u && (!u.id || !deletedIds.has(u.id)));
   const client = getSupabaseClient();
-  if (!client) return localStaff;
+  if (!client) return cleanLocal;
+
+  if (isLocalDataRecentlyChanged('staff_users', 15000)) {
+    pushAllStaffUsersToSupabase(cleanLocal).catch(e => console.error('Auto-push recent staff users error:', e));
+    return cleanLocal;
+  }
 
   try {
     const { data, error } = await client.from('staff_users').select('*');
     if (error) {
       console.warn('Error fetching staff_users from Supabase:', error);
-      return localStaff;
+      return cleanLocal;
     }
     if (data && Array.isArray(data)) {
+      const staleInRemote = data.filter((item: any) => item && item.id && deletedIds.has(item.id));
+      if (staleInRemote.length > 0) {
+        await hardDeleteFromSupabase('staff_users', staleInRemote.map((item: any) => item.id), { skipLocalTrack: true });
+      }
+
       const map = new Map<string, StaffUserItem>();
-      localStaff.forEach(u => {
+      cleanLocal.forEach(u => {
         if (u && u.id) map.set(u.id, u);
       });
-      data.forEach((item: any) => {
-        const mapped: StaffUserItem = {
-          id: item.id,
-          fullName: item.full_name || '',
-          email: item.email || '',
-          role: item.role || 'pengurus',
-          isConfirmed: Boolean(item.is_confirmed),
-          registeredAt: item.registered_at || undefined,
-        };
-        const existing = map.get(item.id);
-        const emailLower = (mapped.email || '').toLowerCase();
-        const customLocalName = typeof window !== 'undefined' 
-          ? (localStorage.getItem('staff_custom_name_' + emailLower) || 
-             (mapped.role === 'admin' ? (localStorage.getItem('admin_custom_name_' + emailLower) || localStorage.getItem('admin_custom_name_muarifsamsul082@gmail.com') || localStorage.getItem('admin_custom_name_admin@alasyariyah.sch.id')) : null))
-          : null;
-        const resolvedName = customLocalName || mapped.fullName || existing?.fullName || '';
+      data
+        .filter((item: any) => item && (!item.id || !deletedIds.has(item.id)))
+        .forEach((item: any) => {
+          const mapped: StaffUserItem = {
+            id: item.id,
+            fullName: item.full_name || '',
+            email: item.email || '',
+            role: item.role || 'pengurus',
+            isConfirmed: Boolean(item.is_confirmed),
+            registeredAt: item.registered_at || undefined,
+          };
+          const existing = map.get(item.id);
+          const emailLower = (mapped.email || '').toLowerCase();
+          const customLocalName = typeof window !== 'undefined' 
+            ? (localStorage.getItem('staff_custom_name_' + emailLower) || 
+               (mapped.role === 'admin' ? (localStorage.getItem('admin_custom_name_' + emailLower) || localStorage.getItem('admin_custom_name_muarifsamsul082@gmail.com') || localStorage.getItem('admin_custom_name_admin@alasyariyah.sch.id')) : null))
+            : null;
+          const resolvedName = customLocalName || mapped.fullName || existing?.fullName || '';
 
-        if (existing) {
-          map.set(item.id, {
-            ...existing,
-            ...mapped,
-            fullName: resolvedName,
-            password: existing.password
-          });
-        } else {
-          map.set(item.id, {
-            ...mapped,
-            fullName: resolvedName
-          });
-        }
-      });
+          if (existing) {
+            map.set(item.id, {
+              ...existing,
+              ...mapped,
+              fullName: resolvedName,
+              password: existing.password
+            });
+          } else {
+            map.set(item.id, {
+              ...mapped,
+              fullName: resolvedName
+            });
+          }
+        });
       return Array.from(map.values());
     }
   } catch (err) {
     console.error('Error syncing staff users with Supabase:', err);
   }
-  return localStaff;
+  return cleanLocal;
 }
 
 export async function pushStaffUserToSupabase(user: StaffUserItem): Promise<void> {

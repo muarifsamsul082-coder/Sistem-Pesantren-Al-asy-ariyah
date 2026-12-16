@@ -1,5 +1,7 @@
 {
-  "students": [],
+  "students": [
+    "std-test-999"
+  ],
   "bills": [],
   "expenses": [],
   "alumni": [],
@@ -7,5 +9,9 @@
   "rooms": [],
   "news": [],
   "announcements": [],
-  "donations": []
+  "donations": [],
+  "events": [
+    "evt-test-999"
+  ],
+  "staff_users": []
 }

@@ -76,10 +76,11 @@ async function startServer() {
   const NEWS_STORAGE_PATH = path.join(process.cwd(), '.portal_news.json');
   const ANNOUNCEMENTS_STORAGE_PATH = path.join(process.cwd(), '.portal_announcements.json');
   const DONATIONS_STORAGE_PATH = path.join(process.cwd(), '.portal_donations.json');
+  const EVENTS_STORAGE_PATH = path.join(process.cwd(), '.portal_events.json');
   const QR_PAYMENT_SESSIONS_PATH = path.join(process.cwd(), '.portal_qr_payments.json');
   const DELETED_IDS_STORAGE_PATH = path.join(process.cwd(), '.portal_deleted_ids.json');
 
-  const getDeletedIdsRecord = (): { students: string[]; bills: string[]; expenses: string[]; alumni: string[]; ppdb: string[]; rooms: string[]; news: string[]; announcements: string[]; donations: string[] } => {
+  const getDeletedIdsRecord = (): { students: string[]; bills: string[]; expenses: string[]; alumni: string[]; ppdb: string[]; rooms: string[]; news: string[]; announcements: string[]; donations: string[]; events: string[]; staff_users: string[] } => {
     try {
       if (fs.existsSync(DELETED_IDS_STORAGE_PATH)) {
         const raw = fs.readFileSync(DELETED_IDS_STORAGE_PATH, 'utf-8');
@@ -93,11 +94,13 @@ async function startServer() {
           rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
           news: Array.isArray(parsed.news) ? parsed.news : [],
           announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
-          donations: Array.isArray(parsed.donations) ? parsed.donations : []
+          donations: Array.isArray(parsed.donations) ? parsed.donations : [],
+          events: Array.isArray(parsed.events) ? parsed.events : [],
+          staff_users: Array.isArray(parsed.staff_users) ? parsed.staff_users : []
         };
       }
     } catch (e) {}
-    return { students: [], bills: [], expenses: [], alumni: [], ppdb: [], rooms: [], news: [], announcements: [], donations: [] };
+    return { students: [], bills: [], expenses: [], alumni: [], ppdb: [], rooms: [], news: [], announcements: [], donations: [], events: [], staff_users: [] };
   };
 
   const normalizeDeletedType = (type: string): string => {
@@ -890,6 +893,59 @@ async function startServer() {
     }
   });
 
+  // Academic Events multi-device persistence
+  app.get("/api/events", (req, res) => {
+    try {
+      if (fs.existsSync(EVENTS_STORAGE_PATH)) {
+        const raw = fs.readFileSync(EVENTS_STORAGE_PATH, 'utf-8');
+        const parsed = JSON.parse(raw);
+        const deletedMap = new Set(getDeletedIdsRecord().events);
+        const valid = (Array.isArray(parsed) ? parsed : []).filter((ev: any) => ev && ev.id && !deletedMap.has(ev.id));
+        return res.json({ success: true, events: valid });
+      }
+    } catch (e) {}
+    return res.json({ success: true, events: [] });
+  });
+
+  app.post("/api/events", (req, res) => {
+    try {
+      const incoming = req.body;
+      const deletedMap = new Set(getDeletedIdsRecord().events);
+      if (Array.isArray(incoming)) {
+        const valid = incoming.filter((ev: any) => ev && ev.id && !deletedMap.has(ev.id));
+        fs.writeFileSync(EVENTS_STORAGE_PATH, JSON.stringify(valid, null, 2), 'utf-8');
+        return res.json({ success: true, count: valid.length });
+      } else if (incoming && incoming.id) {
+        if (deletedMap.has(incoming.id)) return res.json({ success: true, ignored: true });
+        let list: any[] = [];
+        try { if (fs.existsSync(EVENTS_STORAGE_PATH)) list = JSON.parse(fs.readFileSync(EVENTS_STORAGE_PATH, 'utf-8')) || []; } catch (e) {}
+        const idx = list.findIndex(ev => ev.id === incoming.id);
+        if (idx >= 0) list[idx] = incoming;
+        else list.unshift(incoming);
+        fs.writeFileSync(EVENTS_STORAGE_PATH, JSON.stringify(list, null, 2), 'utf-8');
+        return res.json({ success: true, count: list.length });
+      }
+    } catch (e) {
+      return res.status(500).json({ success: false, error: String(e) });
+    }
+    return res.status(400).json({ success: false, error: "Invalid payload" });
+  });
+
+  app.delete("/api/events/:id", (req, res) => {
+    try {
+      const { id } = req.params;
+      registerDeletedId('events', id);
+      if (fs.existsSync(EVENTS_STORAGE_PATH)) {
+        let list: any[] = JSON.parse(fs.readFileSync(EVENTS_STORAGE_PATH, 'utf-8') || '[]');
+        list = list.filter((ev: any) => ev && ev.id !== id);
+        fs.writeFileSync(EVENTS_STORAGE_PATH, JSON.stringify(list, null, 2), 'utf-8');
+      }
+      return res.json({ success: true, id });
+    } catch (e) {
+      return res.status(500).json({ success: false, error: String(e) });
+    }
+  });
+
   // Admin Name multi-device persistence (Ustadz Samsul)
   app.get("/api/admin-name", (req, res) => {
     try {
@@ -1019,11 +1075,14 @@ async function startServer() {
   // Staff Users multi-device persistence
   app.get("/api/staff-users", (req, res) => {
     try {
+      const deletedMap = new Set(getDeletedIdsRecord().staff_users);
       let list: any[] = [];
       if (fs.existsSync(STAFF_STORAGE_PATH)) {
         const raw = fs.readFileSync(STAFF_STORAGE_PATH, 'utf-8');
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) list = parsed;
+        if (Array.isArray(parsed)) {
+          list = parsed.filter((u: any) => u && (!u.id || !deletedMap.has(u.id)));
+        }
       }
       // Ensure default admin/staff muarifsamsul082@gmail.com has Ustadz Samsul
       const userEmail = 'muarifsamsul082@gmail.com';
@@ -1034,7 +1093,7 @@ async function startServer() {
           existing.name = 'Ustadz Samsul';
           try { fs.writeFileSync(STAFF_STORAGE_PATH, JSON.stringify(list, null, 2), 'utf-8'); } catch (e) {}
         }
-      } else {
+      } else if (!deletedMap.has('usr-admin-default')) {
         list.push({
           id: 'usr-admin-default',
           email: userEmail,
@@ -1054,6 +1113,7 @@ async function startServer() {
   app.post("/api/staff-users", (req, res) => {
     try {
       const incoming = req.body;
+      const deletedMap = new Set(getDeletedIdsRecord().staff_users);
       let list: any[] = [];
       if (fs.existsSync(STAFF_STORAGE_PATH)) {
         try {
@@ -1062,16 +1122,28 @@ async function startServer() {
         } catch (e) {}
       }
 
-      if (Array.isArray(incoming)) {
+      if (incoming && incoming.replace && Array.isArray(incoming.staffUsers)) {
+        const clean = incoming.staffUsers.filter((u: any) => u && u.email && (!u.id || !deletedMap.has(u.id)));
+        fs.writeFileSync(STAFF_STORAGE_PATH, JSON.stringify(clean, null, 2), 'utf-8');
+        return res.json({ success: true, count: clean.length });
+      } else if (Array.isArray(incoming)) {
+        const cleanIncoming = incoming.filter((u: any) => u && u.email && (!u.id || !deletedMap.has(u.id)));
+        if (req.query.replace === 'true') {
+          fs.writeFileSync(STAFF_STORAGE_PATH, JSON.stringify(cleanIncoming, null, 2), 'utf-8');
+          return res.json({ success: true, count: cleanIncoming.length });
+        }
         const map = new Map<string, any>();
-        list.forEach(u => { if (u && u.email) map.set(u.email.toLowerCase(), u); });
-        incoming.forEach(u => { if (u && u.email) map.set(u.email.toLowerCase(), u); });
+        list.forEach(u => { if (u && u.email && (!u.id || !deletedMap.has(u.id))) map.set(u.email.toLowerCase(), u); });
+        cleanIncoming.forEach(u => { if (u && u.email) map.set(u.email.toLowerCase(), u); });
         const merged = Array.from(map.values());
         fs.writeFileSync(STAFF_STORAGE_PATH, JSON.stringify(merged, null, 2), 'utf-8');
         return res.json({ success: true, count: merged.length });
       } else if (incoming && incoming.email) {
+        if (incoming.id && deletedMap.has(incoming.id)) {
+          return res.json({ success: true, count: list.length, ignored: true });
+        }
         const emailKey = incoming.email.toLowerCase();
-        const existingIdx = list.findIndex(u => u && u.email && u.email.toLowerCase() === emailKey);
+        const existingIdx = list.findIndex(u => u && ((incoming.id && u.id === incoming.id) || (u.email && u.email.toLowerCase() === emailKey)));
         if (existingIdx >= 0) {
           list[existingIdx] = { ...list[existingIdx], ...incoming };
         } else {
@@ -1084,6 +1156,21 @@ async function startServer() {
       return res.status(500).json({ success: false, error: String(e) });
     }
     return res.status(400).json({ success: false, error: "Invalid payload" });
+  });
+
+  app.delete("/api/staff-users/:id", (req, res) => {
+    try {
+      const { id } = req.params;
+      registerDeletedId('staff_users', id);
+      if (fs.existsSync(STAFF_STORAGE_PATH)) {
+        let list: any[] = JSON.parse(fs.readFileSync(STAFF_STORAGE_PATH, 'utf-8') || '[]');
+        list = list.filter((u: any) => u && u.id !== id && (!u.email || u.email.toLowerCase() !== id.toLowerCase()));
+        fs.writeFileSync(STAFF_STORAGE_PATH, JSON.stringify(list, null, 2), 'utf-8');
+      }
+      return res.json({ success: true, id });
+    } catch (e) {
+      return res.status(500).json({ success: false, error: String(e) });
+    }
   });
 
   // Staff Configs persistence (name, letter templates, signature photo, seal photo)
