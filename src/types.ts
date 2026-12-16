@@ -126,6 +126,7 @@ export interface Student {
   class: string; // e.g. Combined 'XI A SMK TKJ / 1A Mts'
   classMadrasah?: string; // Madrasah class
   classFormal?: string; // Formal class
+  jenjangPendidikan?: string; // Madrasah saja | Madrasah + SMP | Madrasah + SMA
   akunMadrasah?: string; // Credentials/Account info for madrasah systems
   parentName: string;
   parentPhone: string;
@@ -252,6 +253,7 @@ export interface PortalSettings {
   email: string;
   logoUrl?: string;
   heroImageUrl?: string;
+  heroImages?: string[];
   profileVideoUrl?: string;
   accentColor: string;
   stempelPesantrenUrl?: string;
@@ -330,6 +332,7 @@ export interface PortalSettings {
   pesantrenBankAccountName?: string;
   qrisString?: string;
   rekeningList?: BankAccount[];
+  donationBankIds?: string[];
   availableFormalClasses?: string[];
   availableMadrasahClasses?: string[];
   waGatewayToken?: string;
@@ -504,5 +507,20 @@ export interface SystemActivityLog {
   description: string;
   targetId?: string;
   targetName?: string;
+  createdAt?: string;
+}
+
+export interface DonationRecord {
+  id: string;
+  donorName: string;
+  amount: number;
+  date: string;
+  program?: string;
+  paymentMethod?: string;
+  bankName?: string;
+  accountNumber?: string;
+  notes?: string;
+  status: 'Terkonfirmasi' | 'Menunggu';
+  recordedBy?: string;
   createdAt?: string;
 }

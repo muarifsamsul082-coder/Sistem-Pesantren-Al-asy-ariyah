@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, LogIn, LogOut, Shield, User, Menu, X, Landmark, GraduationCap, Users, Sun, Moon, CreditCard, Sparkles, Home, Search, HelpCircle, ChevronDown, ChevronRight, Building2, FileText, Wallet, Newspaper, UserPlus, MessageSquare, Settings, History, ClipboardList, Award, ShieldCheck } from 'lucide-react';
+import { BookOpen, LogIn, LogOut, Shield, User, Menu, MoreVertical, Heart, Copy, Check, X, Landmark, GraduationCap, Users, Sun, Moon, CreditCard, Sparkles, Home, Search, HelpCircle, ChevronDown, ChevronRight, Building2, FileText, Wallet, Newspaper, UserPlus, MessageSquare, Settings, History, ClipboardList, Award, ShieldCheck } from 'lucide-react';
 import { UserSession, Student, PortalSettings, PCSBRegistration } from '../types';
 import { isPpdbCurrentlyActive } from '../lib/dateUtils';
 import { isSupabaseConfigured, pushSettingsToSupabase, pushStaffConfigToSupabase, pushAllStaffUsersToSupabase, getDeletedIdsSet } from '../lib/supabase';
@@ -22,7 +22,7 @@ interface NavbarProps {
   ppdbStartDate?: string;
   ppdbEndDate?: string;
   
-  adminTab?: 'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log';
+  adminTab?: 'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'donasi' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log';
   setAdminTab?: (tab: any) => void;
   staffTab?: 'students' | 'history' | 'profile' | 'skck' | 'takzir_letter' | 'letters';
   setStaffTab?: (tab: any) => void;
@@ -63,6 +63,7 @@ export default function Navbar({
 }: NavbarProps) {
   const [isNavOpen, setIsNavOpen] = React.useState(false);
   const [logoImgError, setLogoImgError] = React.useState(false);
+  const [copiedRekId, setCopiedRekId] = React.useState<string | null>(null);
 
   // Admin menu accordions: only for Pembayaran, Log Surat & Sistem, and Persetujuan & Daftar Pengurus
   const [navSearchQuery, setNavSearchQuery] = React.useState('');
@@ -82,7 +83,7 @@ export default function Navbar({
   // Automatically expand group containing active tab
   React.useEffect(() => {
     if (!adminTab) return;
-    if (['bills', 'laporan_keuangan', 'rekening'].includes(adminTab)) {
+    if (['bills', 'laporan_keuangan', 'rekening', 'donasi'].includes(adminTab)) {
       setAdminMenuAccordions(prev => ({ ...prev, pembayaran: true }));
     } else if (['akun_pengurus', 'pengurus'].includes(adminTab)) {
       setAdminMenuAccordions(prev => ({ ...prev, pengurus: true }));
@@ -577,25 +578,42 @@ export default function Navbar({
   const menuItems = [
     { id: 'home', label: 'Beranda' },
     { id: 'profile', label: 'Visi & Misi' },
+    { id: 'donasi', label: 'Donasi' },
     { id: 'news', label: 'Berita' },
     { id: 'announcements', label: 'Pengumuman' },
     ...(ppdbStatus.isActive ? [{ id: 'ppdb', label: 'Pendaftaran PCSB', highlight: true }] : []),
   ];
 
-  const handleNavClick = (viewId: string) => {
-    if (['home', 'profile', 'news', 'announcements'].includes(viewId)) {
-      setView('home');
-      setTimeout(() => {
-        if (viewId === 'home') {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        } else {
-          const el = document.getElementById(viewId);
-          if (el) el.scrollIntoView({ behavior: 'smooth' });
-        }
-      }, 80);
-    } else {
-      setView(viewId);
+  const donationAccounts = React.useMemo(() => {
+    const list = Array.isArray(settings?.rekeningList) ? settings!.rekeningList : [];
+    const selectedIds = Array.isArray(settings?.donationBankIds) ? settings!.donationBankIds : [];
+    const filtered = selectedIds.length > 0 ? list.filter(b => selectedIds.includes(b.id)) : list;
+    if (filtered.length > 0) return filtered;
+    if (settings?.pesantrenBankAccountNumber) {
+      return [{
+        id: 'default-donasi-nav',
+        bankName: settings.pesantrenBankName || 'BSI',
+        accountNumber: settings.pesantrenBankAccountNumber,
+        accountName: settings.pesantrenBankAccountName || schoolName,
+        isMain: true,
+      }];
     }
+    return [];
+  }, [settings, schoolName]);
+
+  const handleCopyRek = (id: string, accNum: string) => {
+    if (navigator.clipboard && accNum) {
+      navigator.clipboard.writeText(accNum).catch(() => {});
+    }
+    setCopiedRekId(id);
+    setTimeout(() => setCopiedRekId(prev => prev === id ? null : prev), 2000);
+  };
+
+  const handleNavClick = (viewId: string) => {
+    setView(viewId);
+    setTimeout(() => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 40);
     setIsNavOpen(false);
     setIsAccountOpen(false);
   };
@@ -773,19 +791,20 @@ export default function Navbar({
               </button>
             )}
 
-            {/* Navigation Hamburger on the Right (Visible for non-logged in or santri/walisantri session) */}
+            {/* Three-dot Menu on the Right (Visible for non-logged in or santri/walisantri session) */}
             {(!session || session.role === 'santri') && (
               <button
                 type="button"
                 onClick={() => setIsNavOpen(!isNavOpen)}
-                className={`p-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer border shadow-xs shrink-0 ${
+                className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg transition-all flex items-center gap-1 cursor-pointer border shadow-xs shrink-0 ${
                   isNavOpen 
                     ? 'bg-amber-400 text-emerald-950 border-amber-300 font-extrabold'
                     : 'bg-emerald-950/40 hover:bg-emerald-950/70 text-amber-200 border-emerald-900/20'
                 }`}
-                aria-label="Toggle Menu Navigasi"
+                aria-label="Menu Tambahan & Donasi"
+                title="Menu & Rekening Donasi"
               >
-                <Menu className="h-4 w-4" />
+                <MoreVertical className="h-4 w-4" />
                 <span className="text-[10px] font-extrabold uppercase tracking-wider hidden sm:inline">
                   {isNavOpen ? 'Tutup' : 'Menu'}
                 </span>
@@ -888,32 +907,93 @@ export default function Navbar({
                     </a>
                   </div>
                 ) : (
-                  // Public Menu Items
-                  menuItems.map((item) => {
-                    const hrefHash = item.id === 'home' ? '#home' : item.id === 'profile' ? '#profil' : item.id === 'news' ? '#berita' : item.id === 'announcements' ? '#pengumuman' : '#ppdb';
-                    return (
-                      <a
-                        key={item.id}
-                        href={hrefHash}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          handleNavClick(item.id);
-                        }}
-                        className={`w-full text-left px-4 py-2.5 text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                          currentView === item.id 
-                            ? 'bg-emerald-800 text-amber-300' 
-                            : 'text-emerald-100 hover:bg-emerald-900/60 hover:text-white'
-                        }`}
+                  // Public Menu Items + Rekening Donasi Info
+                  <div className="divide-y divide-emerald-800/60">
+                    <div>
+                      {menuItems.map((item) => {
+                        const hrefHash =
+                          item.id === 'home'
+                            ? '#home'
+                            : item.id === 'profile'
+                            ? '#profil'
+                            : item.id === 'donasi'
+                            ? '#donasi'
+                            : item.id === 'news'
+                            ? '#berita'
+                            : item.id === 'announcements'
+                            ? '#pengumuman'
+                            : '#ppdb';
+                        return (
+                          <a
+                            key={item.id}
+                            href={hrefHash}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleNavClick(item.id);
+                            }}
+                            className={`w-full text-left px-4 py-2.5 text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                              currentView === item.id 
+                                ? 'bg-emerald-800 text-amber-300' 
+                                : 'text-emerald-100 hover:bg-emerald-900/60 hover:text-white'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              {item.id === 'donasi' && <Heart className="h-3.5 w-3.5 text-amber-300 shrink-0" />}
+                              <span>{item.label}</span>
+                            </span>
+                            {item.highlight && (
+                              <span className="bg-amber-400 text-emerald-950 text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wide">
+                                Baru
+                              </span>
+                            )}
+                          </a>
+                        );
+                      })}
+                    </div>
+
+                    {/* Rekening Donasi Quick Block inside Three-Dot Menu */}
+                    <div className="p-3.5 bg-emerald-900/35 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                          <Heart className="h-3 w-3 text-amber-300" />
+                          <span>Rekening Donasi</span>
+                        </span>
+                      </div>
+                      {donationAccounts.length > 0 ? (
+                        <div className="space-y-2">
+                          {donationAccounts.slice(0, 2).map((acc) => (
+                            <div key={acc.id} className="p-2.5 rounded-xl bg-emerald-950/80 border border-emerald-800/70 space-y-1">
+                              <div className="text-[10px] font-extrabold text-amber-200">{acc.bankName}</div>
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="font-mono text-xs font-black text-white tracking-wide truncate">
+                                  {acc.accountNumber}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyRek(acc.id, acc.accountNumber)}
+                                  className="px-2 py-0.5 rounded-md bg-emerald-800 hover:bg-emerald-700 text-amber-200 text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  {copiedRekId === acc.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                  <span>{copiedRekId === acc.id ? 'Disalin' : 'Salin'}</span>
+                                </button>
+                              </div>
+                              <div className="text-[10px] text-emerald-200/80 truncate">a.n. {acc.accountName}</div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[10px] text-emerald-200/80">Salurkan infaq & shadaqah terbaik Anda.</p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleNavClick('donasi')}
+                        className="w-full py-2 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-emerald-950 text-[11px] font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                       >
-                        <span>{item.label}</span>
-                        {item.highlight && (
-                          <span className="bg-amber-400 text-emerald-950 text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wide">
-                            Baru
-                          </span>
-                        )}
-                      </a>
-                    );
-                  })
+                        <Heart className="h-3.5 w-3.5" />
+                        <span>Buka Halaman Donasi</span>
+                      </button>
+                    </div>
+                  </div>
                 )
               ) : (
                 // Santri / Walisantri Menu Items
@@ -1279,6 +1359,23 @@ export default function Navbar({
                             <span className="flex items-center gap-2.5 min-w-0">
                               <CreditCard className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
                               <span className="truncate">Rekening Pesantren</span>
+                            </span>
+                          </a>
+                        )}
+
+                        {matches('Donasi Pesantren Infaq Rekening Donatur Nominal') && (
+                          <a
+                            href="#admin/donasi"
+                            onClick={(e) => { e.preventDefault(); handleAdminTabClick('donasi'); }}
+                            className={`w-full text-left px-3 py-2 text-xs rounded-xl transition flex items-center justify-between cursor-pointer ${
+                              adminTab === 'donasi' && currentView === 'admin-dashboard' 
+                                ? 'bg-[#124b38] text-white font-bold border-l-4 border-emerald-400 pl-2.5 shadow-xs' 
+                                : 'text-emerald-100/80 hover:bg-[#0c3325] hover:text-white'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Heart className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                              <span className="truncate">Donasi Pesantren</span>
                             </span>
                           </a>
                         )}

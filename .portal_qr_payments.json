@@ -1,0 +1,16 @@
+[
+  {
+    "sessionId": "QR-1797409967802-271",
+    "billId": "bill-smoke-test",
+    "studentId": "",
+    "studentName": "Test",
+    "amount": 100000,
+    "baseAmount": 100000,
+    "uniqueCode": 0,
+    "bankName": "QRIS Pesantren",
+    "accountNumber": "",
+    "accountName": "Pondok Pesantren Al-Asy'ariyah",
+    "status": "PENDING",
+    "createdAt": "2026-12-16T08:32:47.802Z"
+  }
+]

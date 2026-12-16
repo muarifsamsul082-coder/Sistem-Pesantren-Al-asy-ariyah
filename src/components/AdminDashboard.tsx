@@ -5,9 +5,9 @@ import {
   BarChart, Users, FileText, Newspaper, Settings, Check, X, Plus, Trash, Trash2, Edit, 
   Search, CheckSquare, Bell, DollarSign, Wallet, GraduationCap, ArrowUpRight, Send, AlertCircle, Printer, Download, Upload, MessageSquare, LogOut, UploadCloud, Loader2, Sparkles,
   CreditCard, Grid, Calendar, Database, Copy, CheckCircle2, XCircle, RefreshCw, Code, Save, Clock, Landmark, Info, QrCode,
-  ChevronRight, ChevronDown, UserCheck, UserPlus, Zap, AlertTriangle, Home, Ticket
+  ChevronRight, ChevronDown, UserCheck, UserPlus, Zap, AlertTriangle, Home, Ticket, Heart
 } from 'lucide-react';
-import { Student, Bill, News, Announcement, PCSBRegistration, PortalSettings, ForgotPasswordRequest, HealthLog, SecurityLog, DisciplineLog, Room, UserSession, AcademicEvent, OfficialItem, PcsbFeeItem, getResolvedPcsbFeeItems, compressImage, isSameRoom } from '../types';
+import { Student, Bill, News, Announcement, PCSBRegistration, PortalSettings, ForgotPasswordRequest, HealthLog, SecurityLog, DisciplineLog, Room, UserSession, AcademicEvent, OfficialItem, PcsbFeeItem, DonationRecord, getResolvedPcsbFeeItems, compressImage, isSameRoom } from '../types';
 import { getBillAmountBreakdown, generateQrisQrCodeWithLogo, generateDynamicQrisString } from '../lib/qris';
 import { downloadPrintableHTML, downloadPrintableTableHTML, PrintGuideAlert } from './PrintHelper';
 import ErrorBoundary from './ErrorBoundary';
@@ -90,13 +90,15 @@ interface AdminDashboardProps {
   settings: PortalSettings;
   setSettings: (settings: PortalSettings) => void;
   onLogout?: () => void;
-  activeTab?: 'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log';
-  setActiveTab?: (tab: 'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log') => void;
+  activeTab?: 'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'donasi' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log';
+  setActiveTab?: (tab: 'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'donasi' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log') => void;
   session?: UserSession;
   availableFormalClasses?: string[];
   setAvailableFormalClasses?: React.Dispatch<React.SetStateAction<string[]>>;
   availableMadrasahClasses?: string[];
   setAvailableMadrasahClasses?: React.Dispatch<React.SetStateAction<string[]>>;
+  donations?: DonationRecord[];
+  setDonations?: React.Dispatch<React.SetStateAction<DonationRecord[]>>;
 }
 
 const INDONESIAN_MONTHS = [
@@ -232,9 +234,11 @@ export default function AdminDashboard({
     '1A MTs Diniyah', '1B MTs Diniyah', '2A MTs Diniyah', '2B MTs Diniyah', '3A MTs Diniyah', 
     '1A MA Diniyah', '2A MA Diniyah', '3A MA Diniyah'
   ],
-  setAvailableMadrasahClasses = () => {}
+  setAvailableMadrasahClasses = () => {},
+  donations: propDonations,
+  setDonations: propSetDonations
 }: AdminDashboardProps) {
-  const [localActiveTab, setLocalActiveTab] = React.useState<'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log'>(() => {
+  const [localActiveTab, setLocalActiveTab] = React.useState<'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'donasi' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log'>(() => {
     try {
       const saved = localStorage.getItem('pesantren_admin_active_tab');
       if (saved) return saved as any;
@@ -1115,6 +1119,29 @@ export default function AdminDashboard({
   const [ppdbSearch, setPpdbSearch] = React.useState('');
   const [ppdbStatusFilter, setPpdbStatusFilter] = React.useState('Semua');
   const [ppdbGenderFilter, setPpdbGenderFilter] = React.useState('Semua');
+  const [ppdbSortFilter, setPpdbSortFilter] = React.useState<'nama-jenjang' | 'terbaru'>('nama-jenjang');
+
+  // Donasi Admin states
+  const [localDonations, setLocalDonations] = React.useState<DonationRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('pesantren_donations');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const donations = propDonations ?? localDonations;
+  const setDonations = propSetDonations ?? setLocalDonations;
+  const [donasiSearch, setDonasiSearch] = React.useState('');
+  const [donasiDonorName, setDonasiDonorName] = React.useState('');
+  const [donasiAmount, setDonasiAmount] = React.useState('');
+  const [donasiDate, setDonasiDate] = React.useState(() => new Date().toISOString().split('T')[0]);
+  const [donasiProgram, setDonasiProgram] = React.useState('Infaq Umum Pesantren');
+  const [donasiBankName, setDonasiBankName] = React.useState('');
+  const [donasiNotes, setDonasiNotes] = React.useState('');
+  const [donasiStatus, setDonasiStatus] = React.useState<'Terkonfirmasi' | 'Menunggu'>('Terkonfirmasi');
+  const [editingDonationId, setEditingDonationId] = React.useState<string | null>(null);
+  const [newHeroSlideUrl, setNewHeroSlideUrl] = React.useState('');
   
   // PPDB Monthly Focus & Archive Report Filter (Defaults to current active month)
   const currentMonthNumStr = String(new Date().getMonth() + 1).padStart(2, '0');
@@ -1315,6 +1342,7 @@ export default function AdminDashboard({
   const [newStdBloodType, setNewStdBloodType] = React.useState('O');
   const [newStdHealthHistory, setNewStdHealthHistory] = React.useState('Sehat');
   const [newStdPreviousSchool, setNewStdPreviousSchool] = React.useState('');
+  const [newStdJenjang, setNewStdJenjang] = React.useState<'Madrasah saja' | 'Madrasah + SMP' | 'Madrasah + SMA'>('Madrasah saja');
   const [newStdClassFormal, setNewStdClassFormal] = React.useState('');
   const [newStdClassMadrasah, setNewStdClassMadrasah] = React.useState('');
   const [newStdKamar, setNewStdKamar] = React.useState('');
@@ -3650,15 +3678,25 @@ export default function AdminDashboard({
       assignedRoom = registration.gender === 'Perempuan' ? 'Az-Zahra 1' : 'Al-Ghazali 1';
     }
 
+    const selectedJenjang = registration.jenjangPendidikan || 'Madrasah saja';
     const isMiApplicant = registration.targetProgram && /MI/i.test(registration.targetProgram);
-    const assignedMadrasah = isMiApplicant ? '1A MI Diniyah' : (registration.targetProgram || '1A MI Diniyah');
-    const assignedFormal = isMiApplicant ? 'I SD/MI Formal' : 'VII SMP Formal';
+    const assignedMadrasah = selectedJenjang === 'Madrasah + SMA'
+      ? '1A MA Diniyah'
+      : selectedJenjang === 'Madrasah + SMP'
+        ? '1A MTs Diniyah'
+        : (isMiApplicant ? '1A MI Diniyah' : (registration.targetProgram || '1A MI Diniyah'));
+    const assignedFormal = selectedJenjang === 'Madrasah + SMP'
+      ? 'VII SMP Formal'
+      : selectedJenjang === 'Madrasah + SMA'
+        ? 'X MA Formal'
+        : '-';
 
     const newStudent: Student = {
       id: `std-${Date.now()}`,
       nis: generatedNis,
       fullName: registration.fullName,
       gender: registration.gender,
+      jenjangPendidikan: selectedJenjang,
       classPagi: assignedMadrasah,
       classSore: assignedFormal,
       class: `${assignedFormal} • ${assignedMadrasah}`,
@@ -3839,7 +3877,9 @@ export default function AdminDashboard({
       }
     }
 
-    const finalClassFormal = newStdClassFormal || '-';
+    const finalClassFormal = newStdJenjang === 'Madrasah saja'
+      ? (newStdClassFormal || '-')
+      : (newStdClassFormal && newStdClassFormal !== '-' ? newStdClassFormal : (newStdJenjang === 'Madrasah + SMA' ? 'X MA Formal' : 'VII SMP Formal'));
     const finalClassMadrasah = newStdClassMadrasah || '-';
 
     const added: Student = {
@@ -3847,6 +3887,7 @@ export default function AdminDashboard({
       nis: generatedNis,
       fullName: newStdName.trim(),
       gender: newStdGender,
+      jenjangPendidikan: newStdJenjang,
       classFormal: finalClassFormal,
       classMadrasah: finalClassMadrasah,
       classPagi: finalClassMadrasah,
@@ -3923,6 +3964,7 @@ export default function AdminDashboard({
     setNewStdBloodType('O');
     setNewStdHealthHistory('Sehat');
     setNewStdKamar((rooms || []).find(r => r && r.gender === 'Laki-laki')?.name || '');
+    setNewStdJenjang('Madrasah saja');
     setNewStdClassFormal(availableFormalClasses[0] || '');
     setNewStdClassMadrasah(availableMadrasahClasses[0] || '');
   };
@@ -4598,13 +4640,22 @@ export default function AdminDashboard({
     return Object.entries(statusCounts).map(([name, value]) => ({ name, value }));
   };
 
+  const resolveStudentJenjang = (s: Student): string => {
+    if (s.jenjangPendidikan) return s.jenjangPendidikan;
+    const f = (s.classFormal || s.classSore || '').toUpperCase();
+    if (/SMP|MTS/.test(f)) return 'Madrasah + SMP';
+    if (/SMA|MA/.test(f)) return 'Madrasah + SMA';
+    return 'Madrasah saja';
+  };
+
   // Filter students or PPDB based on search and filters
   const filteredStudents = (students || []).filter(s => s && s.status !== 'Alumni' && s.status !== 'Berhenti').filter(s => {
     const sName = (s.fullName || '').toLowerCase();
     const sNis = s.nis || '';
     const sClass = (s.class || '').toLowerCase();
+    const sJenjang = resolveStudentJenjang(s).toLowerCase();
     const q = (studentSearch || '').toLowerCase();
-    const matchesSearch = sName.includes(q) || sNis.includes(studentSearch) || sClass.includes(q);
+    const matchesSearch = sName.includes(q) || sNis.includes(studentSearch) || sClass.includes(q) || sJenjang.includes(q);
     const matchesClass = studentClassFilter === 'Semua' || s.class === studentClassFilter;
     const matchesGender = studentGenderFilter === 'Semua' || s.gender === studentGenderFilter;
     const matchesStatus = studentStatusFilter === 'Semua' || 
@@ -4612,7 +4663,12 @@ export default function AdminDashboard({
     
     return matchesSearch && matchesClass && matchesGender && matchesStatus;
   }).sort((a, b) => {
-    if (studentSortFilter === 'nama-asc') return (a.fullName || '').localeCompare(b.fullName || '');
+    if (studentSortFilter === 'jenjang-asc') {
+      return resolveStudentJenjang(a).localeCompare(resolveStudentJenjang(b)) || (a.fullName || '').localeCompare(b.fullName || '');
+    }
+    if (studentSortFilter === 'nama-asc') {
+      return (a.fullName || '').localeCompare(b.fullName || '') || resolveStudentJenjang(a).localeCompare(resolveStudentJenjang(b));
+    }
     if (studentSortFilter === 'nama-desc') return (b.fullName || '').localeCompare(a.fullName || '');
     if (studentSortFilter === 'nisn-asc' || studentSortFilter === 'nis-asc') return (a.nis || '').localeCompare(b.nis || '');
     return 0;
@@ -4622,8 +4678,9 @@ export default function AdminDashboard({
     if (!p) return false;
     const pName = (p.fullName || '').toLowerCase();
     const pParent = (p.parentName || '').toLowerCase();
+    const pJenjang = (p.jenjangPendidikan || '').toLowerCase();
     const q = (ppdbSearch || '').toLowerCase();
-    const matchesSearch = pName.includes(q) || pParent.includes(q);
+    const matchesSearch = pName.includes(q) || pParent.includes(q) || pJenjang.includes(q);
     const matchesStatus = ppdbStatusFilter === 'Semua' || p.status === ppdbStatusFilter;
     const matchesGender = ppdbGenderFilter === 'Semua' || p.gender === ppdbGenderFilter;
 
@@ -4654,6 +4711,11 @@ export default function AdminDashboard({
     }
     
     return matchesSearch && matchesStatus && matchesGender && matchesMonth;
+  }).sort((a, b) => {
+    if (ppdbSortFilter === 'nama-jenjang') {
+      return (a.fullName || '').localeCompare(b.fullName || '') || (a.jenjangPendidikan || 'Madrasah saja').localeCompare(b.jenjangPendidikan || 'Madrasah saja');
+    }
+    return (b.registrationDate || '').localeCompare(a.registrationDate || '');
   });
 
   const filteredBills = (bills || []).filter(b => {
@@ -4895,6 +4957,8 @@ export default function AdminDashboard({
         return { title: 'Laporan Keuangan & Kas', path: ['Beranda', 'Keuangan', 'Laporan Keuangan'] };
       case 'rekening':
         return { title: 'Rekening Pesantren', path: ['Beranda', 'Keuangan', 'Rekening'] };
+      case 'donasi':
+        return { title: 'Donasi & Infaq Pesantren', path: ['Beranda', 'Keuangan', 'Donasi Pesantren'] };
       case 'pengurus':
         return { title: 'Nama Pengurus & Tanda Tangan', path: ['Beranda', 'Data Master', 'Pengurus'] };
       case 'akun_pengurus':
@@ -4974,6 +5038,7 @@ export default function AdminDashboard({
             { id: 'kamar', label: 'Kamar Asrama' },
             { id: 'bills', label: 'Tagihan' },
             { id: 'laporan_keuangan', label: 'Keuangan' },
+            { id: 'donasi', label: 'Donasi' },
             { id: 'news_ann', label: 'Berita & Agenda' },
             { id: 'settings', label: 'Portal & Foto' },
             { id: 'pengurus', label: 'Pengurus & TTD' },
@@ -6461,7 +6526,7 @@ export default function AdminDashboard({
             </div>
 
             {/* PPDB Comprehensive Monthly & Demographic Filter controls */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-emerald-50/25 p-3 rounded-xl border border-emerald-100 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-emerald-50/25 p-3 rounded-xl border border-emerald-100 text-xs">
               <div>
                 <label className="text-emerald-950 font-bold block mb-1 text-[11px]">Bulan Pendaftaran</label>
                 <select
@@ -6527,6 +6592,18 @@ export default function AdminDashboard({
                   <option value="Perempuan">Perempuan (Putri)</option>
                 </select>
               </div>
+
+              <div className="col-span-2 sm:col-span-1">
+                <label className="text-emerald-950 font-bold block mb-1 text-[11px]">Urutan Data</label>
+                <select
+                  value={ppdbSortFilter}
+                  onChange={(e) => setPpdbSortFilter(e.target.value as 'nama-jenjang' | 'terbaru')}
+                  className="w-full bg-white border border-emerald-200 rounded-lg px-2.5 py-1 text-xs font-bold text-emerald-950 focus:ring-1 focus:ring-emerald-700"
+                >
+                  <option value="nama-jenjang">Nama & Jenjang Sekolah</option>
+                  <option value="terbaru">Pendaftar Terbaru</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -6563,10 +6640,13 @@ export default function AdminDashboard({
                         <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-950 font-mono font-black text-[10px]">
                           #{idx + 1}
                         </span>
-                        <span className="text-[10px] text-gray-400 font-bold block uppercase">Nama Lengkap</span>
+                        <span className="text-[10px] text-gray-400 font-bold block uppercase">Nama & Jenjang</span>
                       </div>
                       <strong className="text-sm text-emerald-950 font-bold block mt-0.5">{reg.fullName}</strong>
-                      <span className="text-gray-500 block mt-0.5">{reg.gender} • Asal: {reg.previousSchool}</span>
+                      <span className="inline-block mt-1 px-2 py-0.5 rounded bg-emerald-800 text-white text-[10px] font-bold">
+                        {reg.jenjangPendidikan || 'Madrasah saja'}
+                      </span>
+                      <span className="text-gray-500 block mt-1">{reg.gender} • Asal: {reg.previousSchool}</span>
                     </div>
 
                     <div>
@@ -7601,7 +7681,8 @@ export default function AdminDashboard({
                   onChange={(e) => setStudentSortFilter(e.target.value)}
                   className="px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold text-slate-700"
                 >
-                  <option value="nama-asc">Nama (A - Z)</option>
+                  <option value="nama-asc">Nama & Jenjang (A - Z)</option>
+                  <option value="jenjang-asc">Jenjang Sekolah & Nama</option>
                   <option value="nama-desc">Nama (Z - A)</option>
                   <option value="nisn-asc">NISN Terkecil</option>
                 </select>
@@ -7642,6 +7723,7 @@ export default function AdminDashboard({
                     <th rowSpan={2} className="py-2.5 px-3 text-center w-12 font-extrabold uppercase text-[10px] text-slate-700 bg-slate-100 border-r border-slate-200">No</th>
                     <th rowSpan={2} className="py-2.5 px-3 font-extrabold text-emerald-950 border-r border-slate-200">NIS / NIA</th>
                     <th rowSpan={2} className="py-2.5 px-4 font-extrabold text-slate-900 border-r border-slate-200">Nama Lengkap</th>
+                    <th rowSpan={2} className="py-2.5 px-3 text-center font-extrabold text-emerald-950 border-r border-slate-200 whitespace-nowrap">Jenjang Sekolah</th>
                     <th rowSpan={2} className="py-2.5 px-3 text-center font-extrabold text-amber-950 border-r border-slate-200">Asrama / Kamar</th>
                     <th colSpan={2} className="py-2 px-3 text-center border-r border-slate-200 bg-emerald-50/70 text-emerald-950 font-black">
                       Sekolah
@@ -7658,7 +7740,7 @@ export default function AdminDashboard({
                 <tbody className="divide-y divide-slate-100 text-slate-700 bg-white">
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-slate-400 font-medium">
+                    <td colSpan={10} className="py-8 text-center text-slate-400 font-medium">
                       Tidak ditemukan data santri yang cocok dengan pencarian Anda.
                     </td>
                   </tr>
@@ -7690,6 +7772,11 @@ export default function AdminDashboard({
                                 </div>
                               </div>
                             </div>
+                          </td>
+                          <td className="py-3 px-3 text-center border-r border-slate-100 whitespace-nowrap">
+                            <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
+                              {resolveStudentJenjang(s)}
+                            </span>
                           </td>
                           <td className="py-3 px-3 text-center border-r border-slate-100 whitespace-nowrap">
                             {s.kamar ? (
@@ -7755,7 +7842,7 @@ export default function AdminDashboard({
 
                         {isExpanded && (
                           <tr>
-                            <td colSpan={9} className="p-4 bg-emerald-50/10 border-t border-emerald-100/60">
+                            <td colSpan={10} className="p-4 bg-emerald-50/10 border-t border-emerald-100/60">
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-gray-700 text-left animate-fade-in">
                                 <div>
                                   <span className="text-[10px] text-emerald-800/60 font-bold block uppercase">No. Kartu Keluarga (KK)</span>
@@ -7778,8 +7865,8 @@ export default function AdminDashboard({
                                   <span className="text-gray-950">{s.birthPlace ? `${s.birthPlace}, ${formatIndonesianDate(s.birthDate)}` : 'Belum diisi'}</span>
                                 </div>
                                 <div>
-                                  <span className="text-[10px] text-emerald-800/60 font-bold block uppercase">Pendidikan (Formal & Diniyah)</span>
-                                  <span className="text-gray-950 font-bold">{s.classFormal || s.classSore || '-'} • {s.classMadrasah || s.classPagi || '-'}</span>
+                                  <span className="text-[10px] text-emerald-800/60 font-bold block uppercase">Jenjang & Pendidikan (Formal & Diniyah)</span>
+                                  <span className="text-gray-950 font-bold">{resolveStudentJenjang(s)} • {s.classFormal || s.classSore || '-'} • {s.classMadrasah || s.classPagi || '-'}</span>
                                 </div>
                                 <div className="sm:col-span-2">
                                   <span className="text-[10px] text-emerald-800/60 font-bold block uppercase">Alamat Asal Rumah</span>
@@ -10325,6 +10412,461 @@ export default function AdminDashboard({
         </div>
       )}
 
+      {/* Tab: Donasi & Infaq Pesantren */}
+      {activeTab === 'donasi' && (() => {
+        const totalConfirmedDonation = donations
+          .filter(d => d.status === 'Terkonfirmasi')
+          .reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+        const totalPendingDonation = donations
+          .filter(d => d.status === 'Menunggu')
+          .reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+        const filteredDonationsList = donations.filter(d => {
+          const q = donasiSearch.trim().toLowerCase();
+          if (!q) return true;
+          return (
+            (d.donorName || '').toLowerCase().includes(q) ||
+            (d.program || '').toLowerCase().includes(q) ||
+            (d.bankName || '').toLowerCase().includes(q) ||
+            (d.notes || '').toLowerCase().includes(q)
+          );
+        });
+
+        const handleSubmitAdminDonation = async (e: React.FormEvent) => {
+          e.preventDefault();
+          const numericAmount = parseInt(String(donasiAmount).replace(/[^0-9]/g, ''), 10) || 0;
+          if (!donasiDonorName.trim() || numericAmount <= 0) {
+            showAlert('danger', 'Nama donatur dan nominal donasi wajib diisi.');
+            return;
+          }
+          const payload: DonationRecord = {
+            id: editingDonationId || `don-${Date.now()}`,
+            donorName: donasiDonorName.trim(),
+            amount: numericAmount,
+            date: donasiDate || new Date().toISOString().split('T')[0],
+            program: donasiProgram || 'Infaq Umum Pesantren',
+            bankName: donasiBankName || (editSettings.rekeningList?.[0]?.bankName || 'Rekening Resmi Pesantren'),
+            notes: donasiNotes.trim() || undefined,
+            status: donasiStatus,
+            recordedBy: currentAdminName || 'Admin'
+          };
+
+          const updated = editingDonationId
+            ? donations.map(d => d.id === editingDonationId ? payload : d)
+            : [payload, ...donations];
+          setDonations(updated);
+          try {
+            localStorage.setItem('pesantren_donations', JSON.stringify(updated));
+          } catch {}
+
+          try {
+            await fetch('/api/donations', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+          } catch {}
+
+          window.dispatchEvent(new Event('pesantren_db_sync'));
+          logAdminActivity(
+            'DONASI_PESANTREN',
+            `${editingDonationId ? 'Memperbarui' : 'Mencatat'} donasi ${payload.donorName} sebesar Rp ${payload.amount.toLocaleString('id-ID')}`,
+            payload.id,
+            payload.donorName
+          );
+          showAlert('success', `Donasi atas nama ${payload.donorName} (Rp ${payload.amount.toLocaleString('id-ID')}) berhasil disimpan.`);
+          setEditingDonationId(null);
+          setDonasiDonorName('');
+          setDonasiAmount('');
+          setDonasiNotes('');
+          setDonasiStatus('Terkonfirmasi');
+        };
+
+        const handleToggleDonationStatus = async (item: DonationRecord) => {
+          const nextStatus: 'Terkonfirmasi' | 'Menunggu' = item.status === 'Terkonfirmasi' ? 'Menunggu' : 'Terkonfirmasi';
+          const updatedItem = { ...item, status: nextStatus };
+          const updated = donations.map(d => d.id === item.id ? updatedItem : d);
+          setDonations(updated);
+          try {
+            localStorage.setItem('pesantren_donations', JSON.stringify(updated));
+          } catch {}
+          try {
+            await fetch('/api/donations', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(updatedItem)
+            });
+          } catch {}
+          window.dispatchEvent(new Event('pesantren_db_sync'));
+          showAlert('success', `Status donasi ${item.donorName} diubah menjadi ${nextStatus}.`);
+        };
+
+        const handleDeleteDonation = (item: DonationRecord) => {
+          triggerConfirm(
+            'Hapus Catatan Donasi',
+            `Yakin ingin menghapus data donasi dari ${item.donorName} sebesar Rp ${item.amount.toLocaleString('id-ID')}?`,
+            async () => {
+              markIdAsDeleted('donations', item.id);
+              const updated = donations.filter(d => d.id !== item.id);
+              setDonations(updated);
+              try {
+                localStorage.setItem('pesantren_donations', JSON.stringify(updated));
+              } catch {}
+              try {
+                await fetch(`/api/donations/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+              } catch {}
+              window.dispatchEvent(new Event('pesantren_db_sync'));
+              showAlert('danger', `Donasi dari ${item.donorName} telah dihapus.`);
+            }
+          );
+        };
+
+        const activeDonationIds = editSettings.donationBankIds || [];
+        const allRekenings = editSettings.rekeningList || [];
+
+        return (
+          <div className="space-y-6 text-left animate-fade-in">
+            {/* Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white p-4 rounded-2xl border border-emerald-100 shadow-2xs flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Total Donasi Terkonfirmasi</span>
+                  <strong className="text-lg font-black text-emerald-900 font-mono mt-1 block">
+                    Rp {totalConfirmedDonation.toLocaleString('id-ID')}
+                  </strong>
+                </div>
+                <div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100">
+                  <Heart className="h-5 w-5" />
+                </div>
+              </div>
+              <div className="bg-white p-4 rounded-2xl border border-amber-100 shadow-2xs flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Menunggu Verifikasi</span>
+                  <strong className="text-lg font-black text-amber-700 font-mono mt-1 block">
+                    Rp {totalPendingDonation.toLocaleString('id-ID')}
+                  </strong>
+                </div>
+                <div className="h-10 w-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-100">
+                  <Clock className="h-5 w-5" />
+                </div>
+              </div>
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Jumlah Catatan Donatur</span>
+                  <strong className="text-lg font-black text-slate-900 font-mono mt-1 block">
+                    {donations.length} Donasi
+                  </strong>
+                </div>
+                <div className="h-10 w-10 rounded-xl bg-slate-50 text-slate-700 flex items-center justify-center border border-slate-200">
+                  <Users className="h-5 w-5" />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Left Form: Input Donasi (Nama & Nominal) */}
+              <div className="lg:col-span-5 space-y-5">
+                <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-emerald-50">
+                  <h3 className="font-bold text-base text-emerald-950 border-b border-gray-100 pb-3 mb-4 flex items-center gap-2">
+                    <Heart className="h-4 w-4 text-emerald-700" />
+                    <span>{editingDonationId ? 'Edit Data Donasi' : 'Input Donasi / Infaq Baru'}</span>
+                  </h3>
+
+                  <form noValidate onSubmit={handleSubmitAdminDonation} className="space-y-3.5 text-xs">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Nama Donatur / Hamba Allah *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Contoh: H. Ahmad Fauzan / Hamba Allah"
+                        value={donasiDonorName}
+                        onChange={(e) => setDonasiDonorName(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Nominal Donasi (Rp) *</label>
+                      <input
+                        type="number"
+                        min={1000}
+                        required
+                        placeholder="Contoh: 500000"
+                        value={donasiAmount}
+                        onChange={(e) => setDonasiAmount(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono font-black text-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                      />
+                      <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        {[50000, 100000, 250000, 500000, 1000000].map(preset => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setDonasiAmount(String(preset))}
+                            className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-mono font-bold text-[10px] border border-emerald-200 cursor-pointer transition"
+                          >
+                            Rp {preset.toLocaleString('id-ID')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Tanggal</label>
+                        <input
+                          type="date"
+                          value={donasiDate}
+                          onChange={(e) => setDonasiDate(e.target.value)}
+                          className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Status</label>
+                        <select
+                          value={donasiStatus}
+                          onChange={(e) => setDonasiStatus(e.target.value as 'Terkonfirmasi' | 'Menunggu')}
+                          className="w-full px-3 py-2 border border-slate-200 rounded-lg font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
+                        >
+                          <option value="Terkonfirmasi">Terkonfirmasi</option>
+                          <option value="Menunggu">Menunggu Verifikasi</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Program / Peruntukan</label>
+                      <select
+                        value={donasiProgram}
+                        onChange={(e) => setDonasiProgram(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
+                      >
+                        <option value="Infaq Umum Pesantren">Infaq Umum Pesantren</option>
+                        <option value="Pembangunan Asrama & Masjid">Pembangunan Asrama & Masjid</option>
+                        <option value="Beasiswa Santri Yatim & Dhuafa">Beasiswa Santri Yatim & Dhuafa</option>
+                        <option value="Operasional Pendidikan Pesantren">Operasional Pendidikan Pesantren</option>
+                        <option value="Wakaf Al-Qur'an & Kitab Kuning">Wakaf Al-Qur'an & Kitab Kuning</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Rekening Tujuan</label>
+                      <select
+                        value={donasiBankName}
+                        onChange={(e) => setDonasiBankName(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
+                      >
+                        <option value="">-- Pilih Rekening / Tunai --</option>
+                        {allRekenings.map(rek => (
+                          <option key={rek.id} value={`${rek.bankName} (${rek.accountNumber})`}>
+                            {rek.bankName} - {rek.accountNumber} ({rek.accountName})
+                          </option>
+                        ))}
+                        <option value="Tunai Sekretariat Pesantren">Tunai Sekretariat Pesantren</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Catatan / Doa (Opsional)</label>
+                      <textarea
+                        rows={2}
+                        placeholder="Catatan atau doa dari donatur..."
+                        value={donasiNotes}
+                        onChange={(e) => setDonasiNotes(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                      />
+                    </div>
+
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="submit"
+                        className="flex-1 py-2.5 px-4 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>{editingDonationId ? 'Simpan Perubahan' : 'Simpan Data Donasi'}</span>
+                      </button>
+                      {editingDonationId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingDonationId(null);
+                            setDonasiDonorName('');
+                            setDonasiAmount('');
+                            setDonasiNotes('');
+                          }}
+                          className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                </div>
+
+                {/* Pengaturan Rekening Donasi untuk Menu Titik Tiga & Halaman Donasi */}
+                <div className="bg-white p-5 rounded-2xl shadow-sm border border-emerald-50 space-y-3">
+                  <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                    <div>
+                      <h4 className="font-bold text-xs text-emerald-950 uppercase tracking-wider">Rekening Donasi Aktif</h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">Pilih rekening yang ditampilkan di menu titik tiga navbar & halaman Donasi.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('rekening')}
+                      className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer shrink-0"
+                    >
+                      Kelola Rekening →
+                    </button>
+                  </div>
+
+                  {allRekenings.length > 0 ? (
+                    <div className="space-y-2">
+                      {allRekenings.map(rek => {
+                        const isChecked = activeDonationIds.length === 0 ? true : activeDonationIds.includes(rek.id);
+                        return (
+                          <label
+                            key={rek.id}
+                            className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-slate-200 hover:bg-emerald-50/40 cursor-pointer transition text-xs"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-bold text-slate-900 block truncate">{rek.bankName}</span>
+                              <span className="text-[11px] font-mono text-slate-500 block">{rek.accountNumber} • {rek.accountName}</span>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                const baseIds = activeDonationIds.length === 0
+                                  ? allRekenings.map(r => r.id)
+                                  : activeDonationIds;
+                                const nextIds = e.target.checked
+                                  ? Array.from(new Set([...baseIds, rek.id]))
+                                  : baseIds.filter(id => id !== rek.id);
+                                updateAndPersistSettings({ ...editSettings, donationBankIds: nextIds });
+                                showAlert('success', 'Daftar rekening donasi publik diperbarui.');
+                              }}
+                              className="h-4 w-4 text-emerald-700 rounded border-slate-300 cursor-pointer shrink-0"
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500 italic py-2">
+                      Belum ada rekening pesantren. Silakan tambahkan rekening di menu Rekening Pesantren terlebih dahulu.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Right Table: Daftar Donatur */}
+              <div className="lg:col-span-7 bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-emerald-50 flex flex-col">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3 mb-4">
+                  <div>
+                    <h3 className="font-bold text-base text-emerald-950">Daftar Donasi Masuk</h3>
+                    <p className="text-xs text-slate-500">Data tersinkronisasi ke halaman Donasi publik.</p>
+                  </div>
+                  <div className="relative w-full sm:w-56">
+                    <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Cari donatur / program..."
+                      value={donasiSearch}
+                      onChange={(e) => setDonasiSearch(e.target.value)}
+                      className="w-full pl-8 pr-3 py-1.5 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-emerald-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold uppercase text-[10px]">
+                        <th className="py-2.5 px-3 border-r border-slate-200">Tanggal</th>
+                        <th className="py-2.5 px-3 border-r border-slate-200">Nama Donatur</th>
+                        <th className="py-2.5 px-3 border-r border-slate-200">Program & Rekening</th>
+                        <th className="py-2.5 px-3 text-right border-r border-slate-200">Nominal</th>
+                        <th className="py-2.5 px-3 text-center border-r border-slate-200">Status</th>
+                        <th className="py-2.5 px-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {filteredDonationsList.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-10 text-center text-slate-400 italic">
+                            Belum ada data donasi yang tercatat.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredDonationsList.map(item => (
+                          <tr key={item.id} className="hover:bg-emerald-50/15 transition">
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap border-r border-slate-100">
+                              {item.date}
+                            </td>
+                            <td className="py-2.5 px-3 border-r border-slate-100">
+                              <strong className="text-slate-900 block">{item.donorName}</strong>
+                              {item.notes && <span className="text-[10px] text-slate-500 italic block truncate max-w-[160px]">"{item.notes}"</span>}
+                            </td>
+                            <td className="py-2.5 px-3 border-r border-slate-100">
+                              <span className="font-semibold text-emerald-900 block">{item.program || 'Infaq Umum'}</span>
+                              <span className="text-[10px] text-slate-500 block">{item.bankName || '-'}</span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-900 whitespace-nowrap border-r border-slate-100">
+                              Rp {(Number(item.amount) || 0).toLocaleString('id-ID')}
+                            </td>
+                            <td className="py-2.5 px-3 text-center border-r border-slate-100 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleDonationStatus(item)}
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer border transition ${
+                                  item.status === 'Terkonfirmasi'
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-200'
+                                    : 'bg-amber-100 text-amber-800 border-amber-200 hover:bg-amber-200'
+                                }`}
+                                title="Klik untuk ubah status"
+                              >
+                                {item.status}
+                              </button>
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              <div className="flex items-center justify-end gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingDonationId(item.id);
+                                    setDonasiDonorName(item.donorName);
+                                    setDonasiAmount(String(item.amount));
+                                    setDonasiDate(item.date);
+                                    setDonasiProgram(item.program || 'Infaq Umum Pesantren');
+                                    setDonasiBankName(item.bankName || '');
+                                    setDonasiNotes(item.notes || '');
+                                    setDonasiStatus(item.status);
+                                  }}
+                                  className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer transition"
+                                  title="Edit Donasi"
+                                >
+                                  <Edit className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDonation(item)}
+                                  className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition"
+                                  title="Hapus Donasi"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Tab: Input Santri Baru Mandiri */}
       {activeTab === 'input_mandiri' && (
         <div className="bg-white p-6 rounded-2xl shadow-sm border border-emerald-50 text-left">
@@ -10428,7 +10970,32 @@ export default function AdminDashboard({
               <h4 className="font-bold text-xs text-amber-900 uppercase tracking-widest flex items-center gap-1.5 border-b border-amber-100/50 pb-1.5">
                 ALOKASI KAMAR & JENJANG SEKOLAH (TERPISAH)
               </h4>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Pilihan Jenjang Sekolah <span className="text-red-500">*</span></label>
+                  <select
+                    required
+                    value={newStdJenjang}
+                    onChange={(e) => {
+                      const nextJenjang = e.target.value as 'Madrasah saja' | 'Madrasah + SMP' | 'Madrasah + SMA';
+                      setNewStdJenjang(nextJenjang);
+                      if (nextJenjang === 'Madrasah saja') {
+                        setNewStdClassFormal('-');
+                      } else if (nextJenjang === 'Madrasah + SMP') {
+                        const smpDefault = availableFormalClasses.find(c => /SMP|MTS/i.test(c)) || availableFormalClasses[0] || '';
+                        setNewStdClassFormal(smpDefault);
+                      } else if (nextJenjang === 'Madrasah + SMA') {
+                        const smaDefault = availableFormalClasses.find(c => /SMA|MA/i.test(c)) || availableFormalClasses[0] || '';
+                        setNewStdClassFormal(smaDefault);
+                      }
+                    }}
+                    className="w-full px-3 py-2 border border-emerald-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-emerald-950 font-bold bg-white text-xs"
+                  >
+                    <option value="Madrasah saja">Madrasah saja</option>
+                    <option value="Madrasah + SMP">Madrasah + SMP</option>
+                    <option value="Madrasah + SMA">Madrasah + SMA</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Kamar Santri <span className="text-red-500">*</span></label>
                   <select
@@ -10450,12 +11017,12 @@ export default function AdminDashboard({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Sekolah Formal (Sore) <span className="text-red-500">*</span></label>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Sekolah Formal (Sore)</label>
                   <select
-                    value={newStdClassFormal}
+                    value={newStdJenjang === 'Madrasah saja' ? '-' : newStdClassFormal}
                     onChange={(e) => setNewStdClassFormal(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold bg-white text-xs"
-                    required
+                    disabled={newStdJenjang === 'Madrasah saja'}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700 text-slate-800 font-bold bg-white text-xs disabled:bg-slate-100 disabled:text-slate-400"
                   >
                     {availableFormalClasses.map((cls) => (
                       <option key={cls} value={cls}>{cls}</option>
@@ -11171,131 +11738,191 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              {/* Foto Halaman Awal Pesantren & Tautan Video Profil */}
-              <div className="md:col-span-2 bg-slate-50/90 p-4 rounded-xl border border-slate-200 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-emerald-950 uppercase">
-                      Foto Halaman Awal Pesantren (Banner Utama / Di Bawah Navbar)
-                    </label>
-                    <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
-                      Foto ini ditampilkan di tampilan awal beranda bersama sambutan portal, tombol Pendaftaran Santri Baru, dan Video Profil. Disarankan foto horizontal gedung/masjid pondok.
-                    </p>
-                  </div>
-                </div>
+              {/* Latar Belakang Halaman Awal Pesantren (Slideshow Otomatis 5 Detik) & Tautan Video Profil */}
+              {(() => {
+                const defaultHeroSlides = [
+                  '/assets/aistudio/IMG_20260826_054619_658_fe99f9ad.jpg',
+                  '/pesantren_hero.jpg'
+                ];
+                const currentSlides = (editSettings.heroImages && editSettings.heroImages.length > 0)
+                  ? editSettings.heroImages
+                  : (editSettings.heroImageUrl ? [editSettings.heroImageUrl] : defaultHeroSlides);
 
-                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-                  <label className="bg-emerald-800 hover:bg-emerald-900 text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer transition active:scale-95 gap-1.5 shadow-sm">
-                    <UploadCloud className="h-4 w-4" /> Unggah Foto Pesantren
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/jpg,image/webp"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        if (file.size > 6 * 1024 * 1024) {
-                          showAlert('danger', 'Ukuran file foto terlalu besar! Maksimal 6MB.');
-                          return;
-                        }
-                        try {
-                          const compressed = await compressImage(file, 1280, 720, 0.82);
-                          if (!compressed) throw new Error('Gagal memproses gambar');
-                          let finalHeroUrl = compressed;
-                          try {
-                            const upRes = await fetch('/api/upload', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ dataUrl: compressed, filename: file.name, category: 'hero' })
-                            });
-                            if (upRes.ok) {
-                              const upJson = await upRes.json();
-                              if (upJson?.url) finalHeroUrl = upJson.url;
-                            }
-                          } catch {}
-                          setEditSettings(prev => ({ ...prev, heroImageUrl: finalHeroUrl }));
-                          setIsSettingsDirty(true);
-                          showAlert('success', 'Foto halaman awal pesantren siap disimpan! Klik tombol "Simpan Pengaturan Portal".');
-                        } catch (err: any) {
-                          showAlert('danger', `Gagal memuat foto pesantren: ${err?.message || 'Format gambar tidak didukung'}`);
-                        }
-                      }}
-                    />
-                  </label>
+                const applyHeroSlides = (nextSlides: string[]) => {
+                  const cleaned = nextSlides.filter(Boolean);
+                  setEditSettings(prev => ({
+                    ...prev,
+                    heroImages: cleaned,
+                    heroImageUrl: cleaned[0] || '/pesantren_hero.jpg'
+                  }));
+                  setIsSettingsDirty(true);
+                };
 
-                  <input
-                    type="text"
-                    placeholder="Atau tempel URL foto pesantren (https://...)"
-                    value={editSettings.heroImageUrl?.startsWith('data:') ? '' : (editSettings.heroImageUrl || '')}
-                    onChange={(e) => {
-                      setEditSettings({ ...editSettings, heroImageUrl: e.target.value.trim() });
-                      setIsSettingsDirty(true);
-                    }}
-                    className="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono"
-                  />
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditSettings({ ...editSettings, heroImageUrl: '/pesantren_hero.jpg' });
-                        setIsSettingsDirty(true);
-                        showAlert('success', 'Foto pesantren dikembalikan ke foto bawaan sistem.');
-                      }}
-                      className="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
-                    >
-                      Reset Bawaan
-                    </button>
-                    {editSettings.heroImageUrl && (
+                return (
+                  <div className="md:col-span-2 bg-slate-50/90 p-4 rounded-xl border border-slate-200 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <label className="block text-xs font-semibold text-emerald-950 uppercase">
+                          Latar Belakang Foto Pesantren di Halaman Awal (Slideshow Otomatis Setiap 5 Detik)
+                        </label>
+                        <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                          Foto yang ditambahkan di sini menjadi latar belakang penuh di bawah navbar dan berganti otomatis setiap 5 detik.
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
-                          setEditSettings({ ...editSettings, heroImageUrl: '' });
+                          applyHeroSlides(defaultHeroSlides);
+                          showAlert('success', 'Latar belakang pesantren dikembalikan ke foto bawaan.');
+                        }}
+                        className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0"
+                      >
+                        Reset Foto Bawaan
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
+                      <label className="bg-emerald-800 hover:bg-emerald-900 text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer transition active:scale-95 gap-1.5 shadow-sm">
+                        <UploadCloud className="h-4 w-4" /> Unggah Foto Slide Baru
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/jpg,image/webp"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            if (file.size > 6 * 1024 * 1024) {
+                              showAlert('danger', 'Ukuran file foto terlalu besar! Maksimal 6MB.');
+                              return;
+                            }
+                            try {
+                              const compressed = await compressImage(file, 1280, 720, 0.82);
+                              if (!compressed) throw new Error('Gagal memproses gambar');
+                              let finalHeroUrl = compressed;
+                              try {
+                                const upRes = await fetch('/api/upload', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ dataUrl: compressed, filename: file.name, category: 'hero' })
+                                });
+                                if (upRes.ok) {
+                                  const upJson = await upRes.json();
+                                  if (upJson?.url) finalHeroUrl = upJson.url;
+                                }
+                              } catch {}
+                              applyHeroSlides([...currentSlides, finalHeroUrl]);
+                              showAlert('success', 'Foto berhasil ditambahkan ke daftar slide latar belakang! Klik "Simpan Pengaturan Portal".');
+                            } catch (err: any) {
+                              showAlert('danger', `Gagal memuat foto pesantren: ${err?.message || 'Format gambar tidak didukung'}`);
+                            }
+                          }}
+                        />
+                      </label>
+
+                      <input
+                        type="text"
+                        placeholder="Atau tempel URL foto pesantren (https://...)"
+                        value={newHeroSlideUrl}
+                        onChange={(e) => setNewHeroSlideUrl(e.target.value)}
+                        className="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = newHeroSlideUrl.trim();
+                          if (!trimmed) return;
+                          applyHeroSlides([...currentSlides, trimmed]);
+                          setNewHeroSlideUrl('');
+                          showAlert('success', 'URL foto ditambahkan ke slideshow latar belakang.');
+                        }}
+                        className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-lg text-xs font-bold transition cursor-pointer shrink-0"
+                      >
+                        + Tambah Slide
+                      </button>
+                    </div>
+
+                    {/* Grid Pratinjau & Urutan Slide */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {currentSlides.map((slideSrc, slideIdx) => (
+                        <div key={`${slideIdx}-${slideSrc.slice(0, 24)}`} className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs flex flex-col">
+                          <div className="relative aspect-video bg-slate-200">
+                            <img
+                              src={slideSrc}
+                              alt={`Slide Latar Belakang ${slideIdx + 1}`}
+                              className="w-full h-full object-cover"
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).src = '/pesantren_hero.jpg';
+                              }}
+                            />
+                            <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-emerald-950/85 text-amber-300 text-[10px] font-bold">
+                              Slide #{slideIdx + 1}
+                            </span>
+                          </div>
+                          <div className="p-2 flex items-center justify-between gap-1 bg-slate-50 border-t border-slate-100">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={slideIdx === 0}
+                                onClick={() => {
+                                  const next = [...currentSlides];
+                                  [next[slideIdx - 1], next[slideIdx]] = [next[slideIdx], next[slideIdx - 1]];
+                                  applyHeroSlides(next);
+                                }}
+                                className="px-2 py-1 text-[10px] font-bold bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                                title="Geser ke kiri / sebelumnya"
+                              >
+                                ↑
+                              </button>
+                              <button
+                                type="button"
+                                disabled={slideIdx === currentSlides.length - 1}
+                                onClick={() => {
+                                  const next = [...currentSlides];
+                                  [next[slideIdx + 1], next[slideIdx]] = [next[slideIdx], next[slideIdx + 1]];
+                                  applyHeroSlides(next);
+                                }}
+                                className="px-2 py-1 text-[10px] font-bold bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                                title="Geser ke kanan / berikutnya"
+                              >
+                                ↓
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={currentSlides.length <= 1}
+                              onClick={() => {
+                                const next = currentSlides.filter((_, i) => i !== slideIdx);
+                                applyHeroSlides(next);
+                              }}
+                              className="px-2 py-1 text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded disabled:opacity-40 cursor-pointer"
+                            >
+                              Hapus
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200">
+                      <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Tautan Video Profil Pesantren (YouTube / Link Video - Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: https://www.youtube.com/watch?v=... (kosongkan untuk profil bawaan)"
+                        value={editSettings.profileVideoUrl || ''}
+                        onChange={(e) => {
+                          setEditSettings({ ...editSettings, profileVideoUrl: e.target.value.trim() });
                           setIsSettingsDirty(true);
                         }}
-                        className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition cursor-pointer"
-                      >
-                        Hapus Foto
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Preview Banner 16:9 */}
-                <div className="relative w-full max-w-md aspect-video rounded-xl overflow-hidden border border-slate-200 bg-slate-200 shadow-xs">
-                  <img
-                    src={editSettings.heroImageUrl || '/pesantren_hero.jpg'}
-                    alt="Pratinjau Foto Halaman Awal Pesantren"
-                    className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = '/pesantren_hero.jpg';
-                    }}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent flex items-end p-3">
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 block">Pratinjau Tampilan Awal</span>
-                      <span className="text-xs font-extrabold text-white">{editSettings.schoolName || "Pondok Pesantren Al-Asy'ariyah"}</span>
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono"
+                      />
                     </div>
                   </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-200">
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                    Tautan Video Profil Pesantren (YouTube / Link Video - Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: https://www.youtube.com/watch?v=... (kosongkan untuk profil bawaan)"
-                    value={editSettings.profileVideoUrl || ''}
-                    onChange={(e) => {
-                      setEditSettings({ ...editSettings, profileVideoUrl: e.target.value.trim() });
-                      setIsSettingsDirty(true);
-                    }}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 font-mono"
-                  />
-                </div>
-              </div>
+                );
+              })()}
 
               <div className="md:col-span-2">
                 <label className="block text-xs font-semibold text-emerald-900 uppercase mb-1">Tentang Pesantren (Sekilas Info)</label>
@@ -15452,36 +16079,67 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-3">
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Sekolah Formal (Sore) {editingStudent.status === 'Alumni' && '(Pendidikan Terakhir)'}</label>
+                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Pilihan Jenjang Sekolah</label>
                   <select
-                    value={editingStudent.classFormal || editingStudent.classSore || editStdClassFormal || (availableFormalClasses[0] || '')}
+                    value={editingStudent.jenjangPendidikan || resolveStudentJenjang(editingStudent)}
                     onChange={(e) => {
-                      setEditStdClassFormal(e.target.value);
-                      setEditingStudent({ ...editingStudent, classFormal: e.target.value, classSore: e.target.value });
+                      const nextJenjang = e.target.value;
+                      let nextFormal = editingStudent.classFormal || editingStudent.classSore || '';
+                      if (nextJenjang === 'Madrasah saja') {
+                        nextFormal = '-';
+                      } else if (nextJenjang === 'Madrasah + SMP' && (!nextFormal || nextFormal === '-')) {
+                        nextFormal = 'VII SMP Formal';
+                      } else if (nextJenjang === 'Madrasah + SMA' && (!nextFormal || nextFormal === '-')) {
+                        nextFormal = 'X MA Formal';
+                      }
+                      setEditStdClassFormal(nextFormal);
+                      setEditingStudent({
+                        ...editingStudent,
+                        jenjangPendidikan: nextJenjang,
+                        classFormal: nextFormal,
+                        classSore: nextFormal
+                      });
                     }}
-                    className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
+                    className="w-full px-3 py-1.5 border border-emerald-200 rounded bg-white text-xs font-bold text-emerald-950"
                   >
-                    {availableFormalClasses.map((cls) => (
-                      <option key={cls} value={cls}>{cls}</option>
-                    ))}
+                    <option value="Madrasah saja">Madrasah saja</option>
+                    <option value="Madrasah + SMP">Madrasah + SMP</option>
+                    <option value="Madrasah + SMA">Madrasah + SMA</option>
                   </select>
                 </div>
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Sekolah Non-Formal (Madrasah) {editingStudent.status === 'Alumni' && '(Pendidikan Terakhir)'}</label>
-                  <select
-                    value={editingStudent.classMadrasah || editingStudent.classPagi || editStdClassMadrasah || (availableMadrasahClasses[0] || '')}
-                    onChange={(e) => {
-                      setEditStdClassMadrasah(e.target.value);
-                      setEditingStudent({ ...editingStudent, classMadrasah: e.target.value, classPagi: e.target.value });
-                    }}
-                    className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
-                  >
-                    {availableMadrasahClasses.map((cls) => (
-                      <option key={cls} value={cls}>{cls}</option>
-                    ))}
-                  </select>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Sekolah Formal (Sore) {editingStudent.status === 'Alumni' && '(Pendidikan Terakhir)'}</label>
+                    <select
+                      value={editingStudent.classFormal || editingStudent.classSore || editStdClassFormal || (availableFormalClasses[0] || '')}
+                      onChange={(e) => {
+                        setEditStdClassFormal(e.target.value);
+                        setEditingStudent({ ...editingStudent, classFormal: e.target.value, classSore: e.target.value });
+                      }}
+                      className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
+                    >
+                      {availableFormalClasses.map((cls) => (
+                        <option key={cls} value={cls}>{cls}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-gray-500 mb-0.5">Sekolah Non-Formal (Madrasah) {editingStudent.status === 'Alumni' && '(Pendidikan Terakhir)'}</label>
+                    <select
+                      value={editingStudent.classMadrasah || editingStudent.classPagi || editStdClassMadrasah || (availableMadrasahClasses[0] || '')}
+                      onChange={(e) => {
+                        setEditStdClassMadrasah(e.target.value);
+                        setEditingStudent({ ...editingStudent, classMadrasah: e.target.value, classPagi: e.target.value });
+                      }}
+                      className="w-full px-3 py-1.5 border border-emerald-100 rounded bg-white text-xs font-bold"
+                    >
+                      {availableMadrasahClasses.map((cls) => (
+                        <option key={cls} value={cls}>{cls}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -17970,6 +18628,7 @@ export default function AdminDashboard({
                 <th rowSpan={2} className="border border-slate-700 px-2 py-2 w-10">No</th>
                 <th rowSpan={2} className="border border-slate-700 px-3 py-2 text-center font-mono">NIS / NIA</th>
                 <th rowSpan={2} className="border border-slate-700 px-3 py-2 text-left">Nama Lengkap Santri</th>
+                <th rowSpan={2} className="border border-slate-700 px-3 py-2 text-center">Jenjang Sekolah</th>
                 <th rowSpan={2} className="border border-slate-700 px-3 py-2 text-center">Asrama / Kamar</th>
                 <th colSpan={2} className="border border-slate-700 px-3 py-1.5 text-center bg-slate-200">Sekolah / Pendidikan</th>
                 <th rowSpan={2} className="border border-slate-700 px-2.5 py-2 text-center">Gender</th>
@@ -17987,6 +18646,7 @@ export default function AdminDashboard({
                   <td className="border border-slate-700 px-2 py-1.5 text-center font-mono font-bold text-slate-700">{idx + 1}</td>
                   <td className="border border-slate-700 px-3 py-1.5 text-center font-mono font-bold text-slate-900">{s.nis || s.id || '-'}</td>
                   <td className="border border-slate-700 px-3 py-1.5 text-left font-extrabold text-slate-950">{s.fullName}</td>
+                  <td className="border border-slate-700 px-3 py-1.5 text-center font-bold text-emerald-900">{resolveStudentJenjang(s)}</td>
                   <td className="border border-slate-700 px-3 py-1.5 text-center font-bold text-amber-900">{s.kamar || '-'}</td>
                   <td className="border border-slate-700 px-2 py-1.5 text-center text-slate-800">{s.classFormal || s.classSore || '-'}</td>
                   <td className="border border-slate-700 px-2 py-1.5 text-center text-slate-800">{s.classMadrasah || s.classPagi || s.class || '-'}</td>

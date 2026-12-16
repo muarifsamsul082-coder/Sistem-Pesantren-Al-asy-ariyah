@@ -7,9 +7,11 @@ import PCSBForm from './components/PCSBForm';
 import AdminDashboard from './components/AdminDashboard';
 import SantriDashboard from './components/SantriDashboard';
 import StaffDashboard from './components/StaffDashboard';
+import DonationPage from './components/DonationPage';
+import PortalFooter from './components/PortalFooter';
 import LoginModal from './components/LoginModal';
 import ErrorBoundary from './components/ErrorBoundary';
-import { UserSession, News, Announcement, PCSBRegistration, Student, Bill, PortalSettings, Room } from './types';
+import { UserSession, News, Announcement, PCSBRegistration, Student, Bill, PortalSettings, Room, DonationRecord } from './types';
 import { autoAdjustPpdbSettings } from './lib/dateUtils';
 
 // Default Portal Settings fallback (without mockData dependency)
@@ -18,6 +20,7 @@ export const DEFAULT_SETTINGS: PortalSettings = {
   namaYayasan: "Yayasan Al-Asy'ariyah",
   logoUrl: "/pesantren_logo.jpg",
   heroImageUrl: "/pesantren_hero.jpg",
+  heroImages: [],
   tagline: "Mencetak Generasi Qur'ani, Berakhlakul Karimah, Unggul, dan Mandiri",
   aboutUs: "Pondok Pesantren Al-Asy'ariyah didirikan dengan visi melahirkan generasi Islam yang kokoh dalam iman, luas dan mendalam dalam bekal ilmu keislaman klasik serta modern, serta mandiri dalam pengabdian kepada bangsa dan negara.",
   vision: "Terwujudnya pusat pendidikan Islam rujukan yang unggul dalam mencetak ulama handal, cendekiawan saleh, dan pemimpin yang amanah berlandaskan nilai-nilai Ahlussunnah wal Jama'ah.",
@@ -80,7 +83,8 @@ export const DEFAULT_SETTINGS: PortalSettings = {
   pesantrenBankName: "",
   pesantrenBankAccountNumber: "",
   pesantrenBankAccountName: "",
-  rekeningList: []
+  rekeningList: [],
+  donationBankIds: []
 };
 
 // Supabase Cloud Storage Sync
@@ -116,6 +120,7 @@ const parseUrlHash = (hashStr: string) => {
   if (clean === 'news' || clean === 'berita') return { view: 'news' };
   if (clean === 'announcements' || clean === 'pengumuman') return { view: 'announcements' };
   if (clean === 'ppdb' || clean === 'pcsb') return { view: 'ppdb' };
+  if (clean === 'donasi' || clean === 'donation') return { view: 'donasi' };
 
   if (clean.startsWith('admin')) {
     const sub = clean.split('/')[1] || 'overview';
@@ -133,6 +138,7 @@ const parseUrlHash = (hashStr: string) => {
       keuangan: 'laporan_keuangan',
       laporan_keuangan: 'laporan_keuangan',
       rekening: 'rekening',
+      donasi: 'donasi',
       reports: 'reports',
       laporan: 'reports',
       outbox_log: 'outbox_log',
@@ -199,6 +205,7 @@ const getHashFromState = (view: string, adminTab?: string, staffTab?: string, sa
       bills: 'tagihan',
       laporan_keuangan: 'keuangan',
       rekening: 'rekening',
+      donasi: 'donasi',
       reports: 'reports',
       outbox_log: 'surat-keluar',
       whatsapp: 'whatsapp',
@@ -226,6 +233,7 @@ const getHashFromState = (view: string, adminTab?: string, staffTab?: string, sa
   if (view === 'news') return 'berita';
   if (view === 'announcements') return 'pengumuman';
   if (view === 'ppdb') return 'ppdb';
+  if (view === 'donasi') return 'donasi';
   if (view === 'profile') return 'profil';
   return 'home';
 };
@@ -340,6 +348,7 @@ export default function App() {
   const [students, setStudents] = React.useState<Student[]>([]);
   const [rooms, setRooms] = React.useState<Room[]>([]);
   const [bills, setBills] = React.useState<Bill[]>([]);
+  const [donations, setDonations] = React.useState<DonationRecord[]>([]);
   const [settings, setSettings] = React.useState<PortalSettings>(DEFAULT_SETTINGS);
 
   const [availableFormalClasses, setAvailableFormalClasses] = React.useState<string[]>(() => {
@@ -386,7 +395,7 @@ export default function App() {
   const [showToast, setShowToast] = React.useState(false);
   const [toastMessage, setToastMessage] = React.useState('');
 
-  const [adminTab, setAdminTabState] = React.useState<'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log'>(() => {
+  const [adminTab, setAdminTabState] = React.useState<'overview' | 'perizinan' | 'news_ann' | 'ppdb' | 'students' | 'kamar' | 'alumni' | 'bills' | 'laporan_keuangan' | 'rekening' | 'donasi' | 'settings' | 'whatsapp' | 'input_mandiri' | 'reports' | 'outbox_log' | 'kelas_sekolah' | 'pengurus' | 'akun_pengurus' | 'staff_activity_log'>(() => {
     if (initialHashRoute?.adminTab) return initialHashRoute.adminTab as any;
     try {
       const saved = sessionStorage.getItem('pesantren_admin_active_tab') || localStorage.getItem('pesantren_admin_active_tab');
@@ -780,6 +789,10 @@ export default function App() {
     const deletedBillIds = getDeletedIdsSet('bills');
     setBills(getOrSet('pesantren_bills', []).filter((b: any) => b && b.id && !deletedBillIds.has(b.id)));
 
+    const deletedDonationIds = getDeletedIdsSet('donations');
+    const localDonations = getOrSet('pesantren_donations', []);
+    setDonations(Array.isArray(localDonations) ? localDonations.filter((d: any) => d && d.id && !deletedDonationIds.has(d.id)) : []);
+
     // Clean alumni & expenses of deleted records on boot
     try {
       const delAlm = getDeletedIdsSet('alumni');
@@ -849,6 +862,7 @@ export default function App() {
         const delRooms = getDeletedIdsSet('rooms');
         const delAlm = getDeletedIdsSet('alumni');
         const delExp = getDeletedIdsSet('expenses');
+        const delDonations = getDeletedIdsSet('donations');
 
         setStudents(prev => {
           const filtered = prev.filter(s => s && s.id && !delStd.has(s.id) && s.status !== 'Alumni' && s.status !== 'Berhenti' && !s.status?.toLowerCase().includes('alumni'));
@@ -1218,6 +1232,22 @@ export default function App() {
               }
             });
             window.dispatchEvent(new Event('staff_configs_updated'));
+          }
+        }
+      } catch (e) {}
+
+      // Sync Donations from server across devices
+      try {
+        const delDonations = getDeletedIdsSet('donations');
+        const donRes = await fetch('/api/donations');
+        if (donRes.ok) {
+          const donJson = await donRes.json();
+          if (donJson && donJson.success && Array.isArray(donJson.donations)) {
+            const serverDonations = donJson.donations.filter((d: any) => d && d.id && !delDonations.has(d.id));
+            setDonations(serverDonations);
+            try {
+              localStorage.setItem('pesantren_donations', JSON.stringify(serverDonations));
+            } catch (e) {}
           }
         }
       } catch (e) {}
@@ -1634,6 +1664,24 @@ export default function App() {
     }
   };
 
+  const handleAddDonation = async (record: DonationRecord) => {
+    setDonations(prev => {
+      const updated = [record, ...prev.filter(d => d.id !== record.id)];
+      try {
+        localStorage.setItem('pesantren_donations', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+    try {
+      await fetch('/api/donations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record)
+      });
+    } catch {}
+    window.dispatchEvent(new Event('pesantren_db_sync'));
+  };
+
   // Current logged in student obj for the student screen (Alumni cannot login as active santri/wali)
   const currentStudent = session?.studentId 
     ? students.find(s => s.id === session.studentId && s.status !== 'Alumni') 
@@ -1731,6 +1779,7 @@ export default function App() {
       setStudents(getOrSet('pesantren_students', []));
       setRooms(getOrSet('pesantren_rooms', []));
       setBills(getOrSet('pesantren_bills', []));
+      setDonations(getOrSet('pesantren_donations', []));
       setSettings(getOrSet('pesantren_settings', DEFAULT_SETTINGS));
 
       setIsRefreshing(false);
@@ -1883,6 +1932,7 @@ export default function App() {
                 schoolName={settings?.schoolName || DEFAULT_SETTINGS.schoolName}
                 tagline={settings?.tagline || DEFAULT_SETTINGS.tagline}
                 heroImageUrl={settings?.heroImageUrl || DEFAULT_SETTINGS.heroImageUrl}
+                heroImages={settings?.heroImages}
                 profileVideoUrl={settings?.profileVideoUrl}
                 ppdbOpen={settings?.ppdbOpen ?? DEFAULT_SETTINGS.ppdbOpen}
                 ppdbStartDate={settings?.ppdbStartDate || ''}
@@ -1946,16 +1996,33 @@ export default function App() {
             </div>
           )}
 
+          {currentView === 'donasi' && (
+            <div className="flex-grow flex flex-col bg-emerald-950">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 w-full flex-grow">
+                <DonationPage
+                  settings={settings}
+                  donations={donations}
+                  onAddDonation={handleAddDonation}
+                  onBackHome={() => setView('home')}
+                />
+              </div>
+              <PortalFooter settings={settings} setView={setView} />
+            </div>
+          )}
+
           {currentView === 'ppdb' && (
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-              <PCSBForm 
-                onSubmit={handlePpdbSubmit} 
-                ppdbOpen={settings.ppdbOpen}
-                ppdbStartDate={settings.ppdbStartDate}
-                ppdbEndDate={settings.ppdbEndDate}
-                settings={settings}
-                onBackToHome={() => setView('home')}
-              />
+            <div className="flex-grow flex flex-col bg-emerald-950">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 w-full flex-grow">
+                <PCSBForm 
+                  onSubmit={handlePpdbSubmit} 
+                  ppdbOpen={settings.ppdbOpen}
+                  ppdbStartDate={settings.ppdbStartDate}
+                  ppdbEndDate={settings.ppdbEndDate}
+                  settings={settings}
+                  onBackToHome={() => setView('home')}
+                />
+              </div>
+              <PortalFooter settings={settings} setView={setView} />
             </div>
           )}
 
@@ -1985,6 +2052,8 @@ export default function App() {
                   setAvailableFormalClasses={setAvailableFormalClasses}
                   availableMadrasahClasses={availableMadrasahClasses}
                   setAvailableMadrasahClasses={setAvailableMadrasahClasses}
+                  donations={donations}
+                  setDonations={setDonations}
                 />
               </ErrorBoundary>
             ) : (

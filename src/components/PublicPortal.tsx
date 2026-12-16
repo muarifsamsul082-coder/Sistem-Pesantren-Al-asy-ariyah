@@ -3,12 +3,14 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   BookOpen, Landmark, Calendar, Phone, Mail, MapPin, Newspaper, Bell, 
   HelpCircle, ArrowUpRight, GraduationCap, ArrowRight, UserSquare, Sparkles,
-  ChevronLeft, ChevronRight
+  ChevronLeft, ChevronRight, ArrowLeft
 } from 'lucide-react';
 import { News, Announcement, PortalSettings } from '../types';
 import AcademicCalendar from './AcademicCalendar';
 import { isPpdbCurrentlyActive } from '../lib/dateUtils';
 import ModalPortal from './ModalPortal';
+import PortalPageHeader from './PortalPageHeader';
+import PortalFooter from './PortalFooter';
 
 interface PublicPortalProps {
   news: News[];
@@ -97,49 +99,52 @@ export default function PublicPortal({
     <div className={`flex flex-col min-h-full ${className}`}>
       {/* Content wrapper with spacing */}
       <div className="space-y-12 pb-12 flex-grow">
-        {/* 1. PROFIL SECTION */}
-      {(currentView === 'home' || currentView === 'profile') && (
-        <section id="profile" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch w-full">
-          
-          {/* Left Card: Visi Misi */}
+        {/* 1. DEDICATED VISI & MISI PAGE (Only shown after clicking Visi & Misi menu) */}
+      {currentView === 'profile' && (
+        <section id="profile" className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-6 w-full">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                setView('home');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 text-emerald-100 border border-emerald-700/60 text-xs font-bold transition cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4 text-amber-300" />
+              <span>Kembali ke Beranda</span>
+            </button>
+          </div>
+
+          <PortalPageHeader
+            badge="IDENTITAS & KHARAKTER PESANTREN"
+            yearLabel="Profil Lembaga"
+            title={`Visi & Misi ${settings.schoolName}`}
+            imageUrl={settings.heroImages?.[0] || settings.heroImageUrl || '/assets/aistudio/IMG_20260826_054619_658_fe99f9ad.jpg'}
+          />
+
           <motion.div 
-            initial={{ opacity: 0, y: 35 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: false, amount: 0.15 }}
-            transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-            className="lg:col-span-7 bg-emerald-900/40 backdrop-blur-md rounded-2xl shadow-xl border border-emerald-700/50 p-6 sm:p-8 space-y-6 text-white"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+            className="bg-emerald-900/40 backdrop-blur-md rounded-3xl shadow-xl border border-emerald-700/50 p-6 sm:p-8 space-y-6 text-white text-left"
           >
             <div>
-              <span className="inline-block px-3 py-1 bg-amber-400 text-emerald-950 rounded-full text-[10px] uppercase font-bold font-mono tracking-widest shadow-xs">
-                Identitas Khidmat
-              </span>
-              <h2 className="text-2xl font-black text-white mt-2.5 font-sans tracking-wide">
+              <h2 className="text-xl sm:text-2xl font-black text-white font-sans tracking-wide">
                 Visi & Misi {settings.schoolName}
               </h2>
-              <motion.div 
-                initial={{ width: 0 }}
-                whileInView={{ width: 64 }}
-                viewport={{ once: false }}
-                transition={{ duration: 1.0, delay: 0.2 }}
-                className="border-b-2 border-amber-400 mt-2" 
-              />
+              <div className="w-16 border-b-2 border-amber-400 mt-2" />
             </div>
 
             <div className="space-y-4">
-              <motion.div 
-                whileHover={{ scale: 1.01 }}
-                className="p-4 bg-emerald-950/60 rounded-xl border-l-4 border-amber-400 text-xs text-emerald-100 leading-relaxed font-medium transition shadow-inner"
-              >
-                <span className="font-extrabold uppercase text-[10px] text-amber-300 block tracking-widest mb-1 font-sans">Visi Pesantren:</span>
+              <div className="p-5 bg-emerald-950/60 rounded-2xl border-l-4 border-amber-400 text-xs sm:text-sm text-emerald-100 leading-relaxed font-medium shadow-inner">
+                <span className="font-extrabold uppercase text-[10px] text-amber-300 block tracking-widest mb-1.5 font-sans">Visi Pesantren:</span>
                 "{settings.vision || "Terwujudnya pusat pendidikan Islam rujukan yang unggul dalam mencetak ulama handal, cendekiawan saleh, dan pemimpin yang amanah berlandaskan nilai-nilai Ahlussunnah wal Jama'ah."}"
-              </motion.div>
+              </div>
 
-              <motion.div 
-                whileHover={{ scale: 1.01 }}
-                className="p-4 bg-emerald-950/60 rounded-xl border-l-4 border-teal-400 text-xs text-emerald-100 leading-relaxed font-medium transition shadow-inner space-y-2"
-              >
+              <div className="p-5 bg-emerald-950/60 rounded-2xl border-l-4 border-teal-400 text-xs sm:text-sm text-emerald-100 leading-relaxed font-medium shadow-inner space-y-2.5">
                 <span className="font-extrabold uppercase text-[10px] text-teal-300 block tracking-widest font-sans">Misi Pesantren:</span>
-                <ul className="space-y-2 text-xs text-emerald-100/90 leading-relaxed list-disc pl-4 font-sans">
+                <ul className="space-y-2.5 text-xs sm:text-sm text-emerald-100/90 leading-relaxed list-disc pl-5 font-sans">
                   {(() => {
                     const missionList = (Array.isArray(settings.mission) 
                       ? settings.mission 
@@ -156,90 +161,21 @@ export default function PublicPortal({
                     ];
 
                     return displayMissions.map((m, idx) => (
-                      <motion.li 
-                        key={idx}
-                        initial={{ opacity: 0, x: -10 }}
-                        whileInView={{ opacity: 1, x: 0 }}
-                        viewport={{ once: false }}
-                        transition={{ duration: 0.6, delay: 0.1 * idx }}
-                        className="hover:text-amber-200 transition-all font-sans"
-                      >
+                      <li key={idx} className="hover:text-amber-200 transition-colors font-sans">
                         {m}
-                      </motion.li>
+                      </li>
                     ));
                   })()}
                 </ul>
-              </motion.div>
-            </div>
-          </motion.div>
-
-          {/* Right Card: Sekilas Sejarah & Info */}
-          <motion.div 
-            initial={{ opacity: 0, y: 35 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: false, amount: 0.15 }}
-            transition={{ duration: 0.9, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="lg:col-span-5 bg-emerald-900/40 backdrop-blur-md rounded-2xl shadow-xl border border-emerald-700/50 p-6 sm:p-8 flex flex-col justify-between space-y-6 text-white"
-          >
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <motion.div 
-                  whileHover={{ rotate: [0, -10, 10, 0] }}
-                  transition={{ duration: 0.5 }}
-                  className="inline-flex p-3 bg-emerald-850 text-amber-300 border border-emerald-600/60 rounded-xl shadow-xs"
-                >
-                  <Landmark className="h-6 w-6 text-amber-300" />
-                </motion.div>
-                <span className="text-[10px] uppercase font-bold text-emerald-950 font-mono tracking-widest bg-amber-400 px-3 py-1 rounded-full shadow-xs">
-                  Sekilas Info
-                </span>
-              </div>
-              <div>
-                <h3 className="text-2xl font-black text-white font-sans">Sekilas Tentang Kami</h3>
-                <motion.div 
-                  initial={{ width: 0 }}
-                  whileInView={{ width: 48 }}
-                  viewport={{ once: false }}
-                  transition={{ duration: 0.8, delay: 0.2 }}
-                  className="border-b-2 border-amber-400 mt-2 mb-3" 
-                />
-                <p className="text-emerald-100/90 text-xs sm:text-sm leading-relaxed font-sans font-medium whitespace-pre-line">
-                  {settings.aboutUs}
-                </p>
               </div>
             </div>
-
-            {(ppdbStatus.isActive || session) && (
-              <div className="pt-4 border-t border-emerald-700/40 flex flex-wrap gap-2">
-                {ppdbStatus.isActive && (
-                  <motion.button 
-                    whileHover={{ scale: 1.03 }}
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => setView('ppdb')} 
-                    className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 font-extrabold text-emerald-950 rounded-xl text-xs tracking-wide shadow-md flex items-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    Daftar Santri Baru <ArrowRight className="h-3.5 w-3.5" />
-                  </motion.button>
-                )}
-                {session && (
-                  <motion.button 
-                    whileHover={{ scale: 1.03 }}
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => setView(session.role === 'admin' ? 'admin-dashboard' : 'santri-dashboard')}
-                    className="px-4 py-2.5 bg-emerald-800/80 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold border border-emerald-600/50 shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    Kembali ke Dashboard Anda ➡️
-                  </motion.button>
-                )}
-              </div>
-            )}
           </motion.div>
         </section>
       )}
 
-      {/* 2. CALENDAR SECTION */}
-      {(currentView === 'home' || currentView === 'profile') && (
-        <section id="calendar" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+      {/* 2. CALENDAR SECTION (Only on Home) */}
+      {currentView === 'home' && (
+        <section id="calendar" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 w-full">
           <AcademicCalendar settings={settings} />
         </section>
       )}
@@ -529,45 +465,7 @@ export default function PublicPortal({
       </div>
 
       {/* FOOTER */}
-      <footer className="bg-gradient-to-r from-emerald-900 via-teal-950 to-emerald-950 text-white pt-10 pb-6 px-4 shadow-inner mt-auto w-full">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-8 text-xs font-sans">
-          
-          <div className="space-y-3">
-            <span className="font-sans font-bold text-sm tracking-widest uppercase text-amber-400 block">
-              {settings.schoolName}
-            </span>
-            <p className="text-emerald-150 leading-relaxed font-sans">
-              Menghubungkan khidmat kepesantrenan berasaskan nilai-nilai luhur dan tantangan peradaban modern.
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            <span className="font-serif font-semibold text-xs tracking-widest uppercase text-amber-200 block">
-              Kontak Kantor Sektretariat
-            </span>
-            <div className="space-y-2 text-emerald-100 font-sans">
-              <p className="flex items-center gap-2"><MapPin className="h-4 w-4 text-amber-400 shrink-0" /> {settings.address}</p>
-              <p className="flex items-center gap-2"><Phone className="h-4 w-4 text-amber-400" /> {settings.phone}</p>
-              <p className="flex items-center gap-2"><Mail className="h-4 w-4 text-amber-400" /> {settings.email}</p>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <span className="font-serif font-semibold text-xs tracking-widest uppercase text-amber-200 block">
-              Layanan Administrasi
-            </span>
-            <div className="space-y-2 text-emerald-100 font-sans">
-              <p>• Pendaftaran Santri Baru (Online PCSB)</p>
-              <p>• Layanan Tagihan Madrasah & Buku</p>
-              <p>• Konfirmasi Setoran Syahriyah/SPP</p>
-            </div>
-          </div>
-
-        </div>
-        <div className="border-t border-emerald-800/80 mt-8 pt-4 text-center text-emerald-300 text-[10px] pb-1">
-          © 2026 {settings.schoolName}. Hak Cipta Dilindungi.
-        </div>
-      </footer>
+      <PortalFooter settings={settings} setView={setView} />
 
       {/* ARTICLE DETAIL DIALOG */}
       <ModalPortal>

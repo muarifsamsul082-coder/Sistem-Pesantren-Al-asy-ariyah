@@ -10,6 +10,7 @@ import { downloadPrintableHTML, PrintGuideAlert } from './PrintHelper';
 import { isPpdbCurrentlyActive } from '../lib/dateUtils';
 import { getDeletedIdsSet } from '../lib/supabase';
 import ModalPortal from './ModalPortal';
+import PortalPageHeader from './PortalPageHeader';
 
 interface PCSBFormProps {
   onSubmit: (registration: Omit<PCSBRegistration, 'id' | 'registrationDate' | 'status'>) => void;
@@ -215,7 +216,7 @@ export default function PCSBForm({
   const [formData, setFormData] = React.useState({
     fullName: '',
     gender: 'Laki-laki' as 'Laki-laki' | 'Perempuan',
-    jenjangPendidikan: 'Madrasah Diniyah' as 'Madrasah Diniyah' | 'SMP' | 'SMA',
+    jenjangPendidikan: 'Madrasah saja' as 'Madrasah saja' | 'Madrasah + SMP' | 'Madrasah + SMA',
     birthPlace: '',
     birthDate: '',
     parentName: '',
@@ -255,19 +256,19 @@ export default function PCSBForm({
     }
   }, [viewingSlip, isGuideOpen, isCheckStatusOpen]);
 
-  // Validate Step 1 before moving to Step 2 (Mandatory fields: Nama, Gender, Jenjang, Tempat Lahir, Tgl Lahir, NIK, Asal Sekolah)
+  // Validate Step 1 before moving to Step 2 (Mandatory fields: Nama, Jenjang, Gender, Tempat Lahir, Tgl Lahir, NIK, Asal Sekolah)
   const handleNextStep1 = () => {
     setStepError('');
     if (!formData.fullName.trim()) {
       setStepError('Mohon isi Nama Lengkap Calon Santri.');
       return;
     }
-    if (!formData.gender) {
-      setStepError('Mohon pilih Jenis Kelamin calon santri.');
+    if (!formData.jenjangPendidikan) {
+      setStepError('Mohon pilih Pilihan Jenjang Sekolah.');
       return;
     }
-    if (!formData.jenjangPendidikan) {
-      setStepError('Mohon pilih Pilihan Jenjang & Program Pendidikan.');
+    if (!formData.gender) {
+      setStepError('Mohon pilih Jenis Kelamin calon santri.');
       return;
     }
     if (!formData.birthPlace.trim()) {
@@ -380,7 +381,7 @@ export default function PCSBForm({
     setFormData({
       fullName: '',
       gender: 'Laki-laki',
-      jenjangPendidikan: 'Madrasah Diniyah',
+      jenjangPendidikan: 'Madrasah saja',
       birthPlace: '',
       birthDate: '',
       parentName: '',
@@ -779,12 +780,12 @@ export default function PCSBForm({
 
                 <div className="space-y-2 text-xs">
                   <div className="grid grid-cols-12 gap-2 py-1.5 border-b border-slate-100">
-                    <div className="col-span-4 text-slate-500 font-medium">Jenjang / Program:</div>
-                    <div className="col-span-8 text-emerald-900 font-bold">{formData.jenjangPendidikan || 'Madrasah Diniyah'}</div>
-                  </div>
-                  <div className="grid grid-cols-12 gap-2 py-1.5 border-b border-slate-100">
                     <div className="col-span-4 text-slate-500 font-medium">Nama Calon Santri:</div>
                     <div className="col-span-8 text-slate-900 font-bold">{formData.fullName}</div>
+                  </div>
+                  <div className="grid grid-cols-12 gap-2 py-1.5 border-b border-slate-100">
+                    <div className="col-span-4 text-slate-500 font-medium">Jenjang Sekolah:</div>
+                    <div className="col-span-8 text-emerald-900 font-bold">{formData.jenjangPendidikan || 'Madrasah saja'}</div>
                   </div>
                   <div className="grid grid-cols-12 gap-2 py-1.5 border-b border-slate-100">
                     <div className="col-span-4 text-slate-500 font-medium">Jenis Kelamin:</div>
@@ -917,7 +918,7 @@ export default function PCSBForm({
                 setFormData({
                   fullName: existingRegistration.fullName || '',
                   gender: existingRegistration.gender || 'Laki-laki',
-                  jenjangPendidikan: existingRegistration.jenjangPendidikan || 'Madrasah Diniyah',
+                  jenjangPendidikan: (['Madrasah saja', 'Madrasah + SMP', 'Madrasah + SMA'].includes(existingRegistration.jenjangPendidikan) ? existingRegistration.jenjangPendidikan : 'Madrasah saja') as any,
                   birthPlace: existingRegistration.birthPlace || '',
                   birthDate: existingRegistration.birthDate || '',
                   parentName: existingRegistration.parentName || '',
@@ -962,35 +963,13 @@ export default function PCSBForm({
         </div>
       )}
 
-      {/* Top Header Card with Pondok Gate Picture (NO action buttons beneath - unified in hamburger menu) */}
-      <div className="bg-white rounded-3xl shadow-xl overflow-hidden border border-emerald-100">
-        <div className="relative h-44 sm:h-52 overflow-hidden bg-emerald-950">
-          <img 
-            src="/assets/aistudio/IMG_20260826_054619_658_fe99f9ad.jpg" 
-            alt="Gerbang Pondok Pesantren Al-Asy'ariyah"
-            className="w-full h-full object-cover object-[center_35%] filter brightness-90 contrast-105"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-emerald-950 via-emerald-950/70 to-emerald-900/40" />
-
-          {/* Banner Floating Content */}
-          <div className="absolute inset-0 p-6 sm:p-8 flex flex-col justify-end text-white">
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <span className="px-3 py-1 bg-amber-400 text-emerald-950 font-black text-[10px] uppercase tracking-wider rounded-lg shadow-sm">
-                PENERIMAAN SANTRI BARU (PSB)
-              </span>
-              <span className="px-3 py-1 bg-emerald-900/80 backdrop-blur-xs border border-emerald-500/40 text-amber-200 text-[10px] font-bold rounded-lg">
-                Tahun Ajaran 2026 / 2027
-              </span>
-            </div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-black text-white drop-shadow-md">
-              Formulir Pendaftaran Calon Santri Baru
-            </h1>
-            <p className="text-xs sm:text-sm text-emerald-100 font-medium max-w-xl mt-1 drop-shadow-xs">
-              <span className="whitespace-nowrap">Pondok Pesantren Al-Asy'ariyah</span> • Mancengan Barat, Modung, Bangkalan
-            </p>
-          </div>
-        </div>
-      </div>
+      {/* Top Header Card shared across Visi Misi, Donasi, and PCSB */}
+      <PortalPageHeader
+        badge="PENERIMAAN SANTRI BARU (PSB)"
+        yearLabel="Tahun Ajaran 2026 / 2027"
+        title="Formulir Pendaftaran Calon Santri Baru"
+        subtitle="Pondok Pesantren Al-Asy'ariyah • Mancengan Barat, Modung, Bangkalan"
+      />
 
       {/* SIMPLE PROGRESS BAR AT TOP OF REGISTRATION FORM */}
       <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200/90 space-y-3">
@@ -1141,7 +1120,35 @@ export default function PCSBForm({
                 </div>
               </div>
 
-              {/* 2. Jenis Kelamin */}
+              {/* 2. Pilihan Jenjang Sekolah (Tepat di bawah Nama) */}
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  Pilihan Jenjang Sekolah <span className="text-rose-600">*</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {[
+                    { val: 'Madrasah saja', label: 'Madrasah saja', desc: 'Fokus pendidikan Madrasah Diniyah & kitab kuning' },
+                    { val: 'Madrasah + SMP', label: 'Madrasah + SMP', desc: 'Madrasah Diniyah dipadukan dengan SMP formal' },
+                    { val: 'Madrasah + SMA', label: 'Madrasah + SMA', desc: 'Madrasah Diniyah dipadukan dengan SMA formal' }
+                  ].map((p) => (
+                    <button
+                      key={p.val}
+                      type="button"
+                      onClick={() => setFormData({ ...formData, jenjangPendidikan: p.val as any })}
+                      className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                        formData.jenjangPendidikan === p.val
+                          ? 'bg-emerald-50 border-emerald-700 ring-2 ring-emerald-700/20 text-emerald-950 font-bold'
+                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <span className="text-xs font-bold">{p.label}</span>
+                      <span className="text-[10.5px] text-slate-500 mt-1">{p.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. Jenis Kelamin */}
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-slate-800 mb-1.5">
                   Jenis Kelamin <span className="text-rose-600">*</span>
@@ -1169,34 +1176,6 @@ export default function PCSBForm({
                   >
                     <span>Santri Putri (Perempuan)</span>
                   </button>
-                </div>
-              </div>
-
-              {/* 3. Pilihan Jenjang & Program Pendidikan (Taruh di bawah Jenis Kelamin) */}
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  Pilihan Jenjang & Program Pendidikan <span className="text-rose-600">*</span>
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {[
-                    { val: 'Madrasah Diniyah', label: 'Madrasah Diniyah', desc: 'Kajian kitab kuning, fiqh, & akhlakul karimah' },
-                    { val: 'SMP', label: 'SMP', desc: 'Sekolah Menengah Pertama formal terakreditasi' },
-                    { val: 'SMA', label: 'SMA', desc: 'Sekolah Menengah Atas formal terakreditasi' }
-                  ].map((p) => (
-                    <button
-                      key={p.val}
-                      type="button"
-                      onClick={() => setFormData({ ...formData, jenjangPendidikan: p.val as any })}
-                      className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
-                        formData.jenjangPendidikan === p.val
-                          ? 'bg-emerald-50 border-emerald-700 ring-2 ring-emerald-700/20 text-emerald-950 font-bold'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <span className="text-xs font-bold">{p.label}</span>
-                      <span className="text-[10.5px] text-slate-500 mt-1">{p.desc}</span>
-                    </button>
-                  ))}
                 </div>
               </div>
 
@@ -2059,8 +2038,8 @@ export default function PCSBForm({
                     <strong className="text-slate-900">{statusSearchResult.fullName}</strong>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Jenjang:</span>
-                    <span className="text-emerald-900 font-bold">{statusSearchResult.jenjangPendidikan || 'Madrasah Diniyah'}</span>
+                    <span className="text-slate-500">Jenjang Sekolah:</span>
+                    <span className="text-emerald-900 font-bold">{statusSearchResult.jenjangPendidikan || 'Madrasah saja'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500">Wali & WhatsApp:</span>
@@ -2095,7 +2074,7 @@ export default function PCSBForm({
                         setFormData({
                           fullName: statusSearchResult.fullName || '',
                           gender: statusSearchResult.gender || 'Laki-laki',
-                          jenjangPendidikan: statusSearchResult.jenjangPendidikan || 'Madrasah Diniyah',
+                          jenjangPendidikan: (['Madrasah saja', 'Madrasah + SMP', 'Madrasah + SMA'].includes(statusSearchResult.jenjangPendidikan) ? statusSearchResult.jenjangPendidikan : 'Madrasah saja') as any,
                           birthPlace: statusSearchResult.birthPlace || '',
                           birthDate: statusSearchResult.birthDate || '',
                           parentName: statusSearchResult.parentName || '',

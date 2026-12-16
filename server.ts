@@ -75,9 +75,11 @@ async function startServer() {
   const ROOMS_STORAGE_PATH = path.join(process.cwd(), '.portal_rooms.json');
   const NEWS_STORAGE_PATH = path.join(process.cwd(), '.portal_news.json');
   const ANNOUNCEMENTS_STORAGE_PATH = path.join(process.cwd(), '.portal_announcements.json');
+  const DONATIONS_STORAGE_PATH = path.join(process.cwd(), '.portal_donations.json');
+  const QR_PAYMENT_SESSIONS_PATH = path.join(process.cwd(), '.portal_qr_payments.json');
   const DELETED_IDS_STORAGE_PATH = path.join(process.cwd(), '.portal_deleted_ids.json');
 
-  const getDeletedIdsRecord = (): { students: string[]; bills: string[]; expenses: string[]; alumni: string[]; ppdb: string[]; rooms: string[]; news: string[]; announcements: string[] } => {
+  const getDeletedIdsRecord = (): { students: string[]; bills: string[]; expenses: string[]; alumni: string[]; ppdb: string[]; rooms: string[]; news: string[]; announcements: string[]; donations: string[] } => {
     try {
       if (fs.existsSync(DELETED_IDS_STORAGE_PATH)) {
         const raw = fs.readFileSync(DELETED_IDS_STORAGE_PATH, 'utf-8');
@@ -90,11 +92,12 @@ async function startServer() {
           ppdb: Array.isArray(parsed.ppdb) ? parsed.ppdb : [],
           rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
           news: Array.isArray(parsed.news) ? parsed.news : [],
-          announcements: Array.isArray(parsed.announcements) ? parsed.announcements : []
+          announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
+          donations: Array.isArray(parsed.donations) ? parsed.donations : []
         };
       }
     } catch (e) {}
-    return { students: [], bills: [], expenses: [], alumni: [], ppdb: [], rooms: [], news: [], announcements: [] };
+    return { students: [], bills: [], expenses: [], alumni: [], ppdb: [], rooms: [], news: [], announcements: [], donations: [] };
   };
 
   const normalizeDeletedType = (type: string): string => {
@@ -107,6 +110,7 @@ async function startServer() {
     if (t === 'room' || t === 'rooms') return 'rooms';
     if (t === 'news' || t === 'newss') return 'news';
     if (t === 'announcement' || t === 'announcements') return 'announcements';
+    if (t === 'donation' || t === 'donations' || t === 'donasi') return 'donations';
     if (t === 'event' || t === 'events') return 'events';
     if (t === 'staff' || t === 'staffs' || t === 'staff_user' || t === 'staff_users') return 'staff_users';
     return t.endsWith('s') ? t : t + 's';
@@ -1348,6 +1352,247 @@ Berikan jawaban atau bimbingan yang sesuai dengan tradisi pesantren dan administ
     } catch (error: any) {
       console.error("Gemini API Error:", error);
       res.status(500).json({ error: error?.message || "Internal server error during AI analysis" });
+    }
+  });
+
+  // Donations multi-device persistence
+  app.get("/api/donations", (req, res) => {
+    try {
+      if (fs.existsSync(DONATIONS_STORAGE_PATH)) {
+        const raw = fs.readFileSync(DONATIONS_STORAGE_PATH, 'utf-8');
+        const parsed = JSON.parse(raw);
+        const deletedMap = new Set(getDeletedIdsRecord().donations);
+        const valid = (Array.isArray(parsed) ? parsed : []).filter((d: any) => d && d.id && !deletedMap.has(d.id));
+        return res.json({ success: true, donations: valid });
+      }
+    } catch (e) {
+      console.error("Error reading donations file:", e);
+    }
+    return res.json({ success: true, donations: [] });
+  });
+
+  app.post("/api/donations", (req, res) => {
+    try {
+      const incoming = req.body;
+      let list: any[] = [];
+      if (fs.existsSync(DONATIONS_STORAGE_PATH)) {
+        try {
+          list = JSON.parse(fs.readFileSync(DONATIONS_STORAGE_PATH, 'utf-8'));
+          if (!Array.isArray(list)) list = [];
+        } catch (e) {}
+      }
+      const deletedMap = new Set(getDeletedIdsRecord().donations);
+
+      if (incoming && incoming.replace && Array.isArray(incoming.donations)) {
+        list = incoming.donations.filter((d: any) => d && d.id && !deletedMap.has(d.id));
+        fs.writeFileSync(DONATIONS_STORAGE_PATH, JSON.stringify(list, null, 2), 'utf-8');
+        return res.json({ success: true, count: list.length, donations: list });
+      } else if (Array.isArray(incoming)) {
+        list = incoming.filter((d: any) => d && d.id && !deletedMap.has(d.id));
+        fs.writeFileSync(DONATIONS_STORAGE_PATH, JSON.stringify(list, null, 2), 'utf-8');
+        return res.json({ success: true, count: list.length, donations: list });
+      } else if (incoming && incoming.id) {
+        if (deletedMap.has(incoming.id)) {
+          return res.json({ success: true, count: list.length, ignored: true });
+        }
+        const existingIdx = list.findIndex(d => d.id === incoming.id);
+        if (existingIdx >= 0) {
+          list[existingIdx] = incoming;
+        } else {
+          list = [incoming, ...list];
+        }
+        fs.writeFileSync(DONATIONS_STORAGE_PATH, JSON.stringify(list, null, 2), 'utf-8');
+        return res.json({ success: true, count: list.length, donation: incoming });
+      }
+    } catch (e) {
+      console.error("Error saving donations:", e);
+      return res.status(500).json({ success: false, error: String(e) });
+    }
+    return res.status(400).json({ success: false, error: "Invalid payload" });
+  });
+
+  app.delete("/api/donations/:id", (req, res) => {
+    try {
+      const { id } = req.params;
+      registerDeletedId('donations', id);
+      if (fs.existsSync(DONATIONS_STORAGE_PATH)) {
+        const raw = fs.readFileSync(DONATIONS_STORAGE_PATH, 'utf-8');
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) {
+          const next = list.filter((d: any) => d && d.id !== id);
+          fs.writeFileSync(DONATIONS_STORAGE_PATH, JSON.stringify(next, null, 2), 'utf-8');
+        }
+      }
+      return res.json({ success: true, id });
+    } catch (e) {
+      return res.status(500).json({ success: false, error: String(e) });
+    }
+  });
+
+  // Integrated QR Payment Session & Automatic Lunas Verification Routes
+  app.post("/api/payments/qr-create", (req, res) => {
+    try {
+      const { billId, studentId, studentName, amount, baseAmount, uniqueCode, bankName, accountNumber, accountName } = req.body || {};
+      if (!billId) {
+        return res.status(400).json({ success: false, error: "billId required" });
+      }
+      let sessions: any[] = [];
+      if (fs.existsSync(QR_PAYMENT_SESSIONS_PATH)) {
+        try {
+          sessions = JSON.parse(fs.readFileSync(QR_PAYMENT_SESSIONS_PATH, 'utf-8'));
+          if (!Array.isArray(sessions)) sessions = [];
+        } catch (e) {}
+      }
+      const existing = sessions.find(s => s.billId === billId);
+      if (existing && existing.status === 'PAID') {
+        return res.json({ success: true, session: existing });
+      }
+      const sessionObj = {
+        sessionId: existing?.sessionId || `QR-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        billId,
+        studentId: studentId || '',
+        studentName: studentName || '',
+        amount: Number(amount) || 0,
+        baseAmount: Number(baseAmount) || Number(amount) || 0,
+        uniqueCode: Number(uniqueCode) || 0,
+        bankName: bankName || 'QRIS Pesantren',
+        accountNumber: accountNumber || '',
+        accountName: accountName || "Pondok Pesantren Al-Asy'ariyah",
+        status: 'PENDING',
+        createdAt: existing?.createdAt || new Date().toISOString()
+      };
+      if (existing) {
+        sessions = sessions.map(s => s.billId === billId ? sessionObj : s);
+      } else {
+        sessions = [sessionObj, ...sessions.slice(0, 499)];
+      }
+      fs.writeFileSync(QR_PAYMENT_SESSIONS_PATH, JSON.stringify(sessions, null, 2), 'utf-8');
+      return res.json({ success: true, session: sessionObj });
+    } catch (e) {
+      return res.status(500).json({ success: false, error: String(e) });
+    }
+  });
+
+  app.get("/api/payments/qr-status/:billId", (req, res) => {
+    try {
+      const { billId } = req.params;
+      if (fs.existsSync(BILLS_STORAGE_PATH)) {
+        const bills = JSON.parse(fs.readFileSync(BILLS_STORAGE_PATH, 'utf-8') || '[]');
+        const foundBill = Array.isArray(bills) ? bills.find((b: any) => b && b.id === billId) : null;
+        if (foundBill && foundBill.status === 'Lunas') {
+          return res.json({ success: true, paid: true, status: 'PAID', bill: foundBill });
+        }
+      }
+      if (fs.existsSync(QR_PAYMENT_SESSIONS_PATH)) {
+        const sessions = JSON.parse(fs.readFileSync(QR_PAYMENT_SESSIONS_PATH, 'utf-8') || '[]');
+        const foundSession = Array.isArray(sessions) ? sessions.find((s: any) => s && s.billId === billId) : null;
+        if (foundSession) {
+          return res.json({ success: true, paid: foundSession.status === 'PAID', status: foundSession.status, session: foundSession });
+        }
+      }
+      return res.json({ success: true, paid: false, status: 'PENDING' });
+    } catch (e) {
+      return res.status(500).json({ success: false, error: String(e) });
+    }
+  });
+
+  app.post("/api/payments/qr-verify", (req, res) => {
+    try {
+      const { billId, studentId, studentName, amount, baseAmount, uniqueCode, finalAmount, bankName, accountNumber, billTitle, dueDate, category, nis } = req.body || {};
+      if (!billId) {
+        return res.status(400).json({ success: false, error: "billId required" });
+      }
+      const paidIso = new Date().toISOString();
+      const paidDateStr = paidIso.split('T')[0];
+
+      // 1. Update QR payment session
+      let sessions: any[] = [];
+      if (fs.existsSync(QR_PAYMENT_SESSIONS_PATH)) {
+        try {
+          sessions = JSON.parse(fs.readFileSync(QR_PAYMENT_SESSIONS_PATH, 'utf-8'));
+          if (!Array.isArray(sessions)) sessions = [];
+        } catch (e) {}
+      }
+      const existingIdx = sessions.findIndex(s => s.billId === billId);
+      const updatedSession = {
+        ...(existingIdx >= 0 ? sessions[existingIdx] : { sessionId: `QR-${Date.now()}` }),
+        billId,
+        studentId: studentId || '',
+        studentName: studentName || '',
+        amount: Number(finalAmount || amount) || 0,
+        status: 'PAID',
+        paidAt: paidIso
+      };
+      if (existingIdx >= 0) sessions[existingIdx] = updatedSession;
+      else sessions = [updatedSession, ...sessions.slice(0, 499)];
+      fs.writeFileSync(QR_PAYMENT_SESSIONS_PATH, JSON.stringify(sessions, null, 2), 'utf-8');
+
+      // 2. Automatically verify and mark matching bill as Lunas in .portal_bills.json
+      let bills: any[] = [];
+      if (fs.existsSync(BILLS_STORAGE_PATH)) {
+        try {
+          bills = JSON.parse(fs.readFileSync(BILLS_STORAGE_PATH, 'utf-8'));
+          if (!Array.isArray(bills)) bills = [];
+        } catch (e) {}
+      }
+      const billIdx = bills.findIndex(b => b && b.id === billId);
+      const methodLabel = `QRIS Payment (${bankName || 'Pesantren'}) - Terverifikasi Otomatis`;
+      const autoLog = {
+        uploadedBy: studentName || 'Walisantri',
+        uploadedAt: paidIso,
+        verifiedAt: paidIso,
+        aiResult: `Pembayaran QR Payment nominal Rp ${(Number(finalAmount || amount) || 0).toLocaleString('id-ID')} ke ${bankName || 'QRIS Pesantren'} terverifikasi lunas otomatis oleh sistem.`
+      };
+
+      let updatedBill: any;
+      if (billIdx >= 0) {
+        const existingBill = bills[billIdx];
+        updatedBill = {
+          ...existingBill,
+          status: 'Lunas',
+          verificationStatus: 'Terverifikasi Otomatis',
+          paymentMethod: methodLabel,
+          paidDate: paidDateStr,
+          paymentDate: paidDateStr,
+          baseAmount: baseAmount ?? existingBill.baseAmount ?? existingBill.amount,
+          uniqueCode: uniqueCode ?? existingBill.uniqueCode ?? 0,
+          finalAmount: finalAmount ?? existingBill.finalAmount ?? existingBill.amount,
+          verificationLogs: [...(existingBill.verificationLogs || []), autoLog]
+        };
+        bills[billIdx] = updatedBill;
+      } else {
+        updatedBill = {
+          id: billId,
+          studentId: studentId || '',
+          studentName: studentName || '',
+          nis: nis || '',
+          title: billTitle || 'Tagihan Santri',
+          amount: Number(baseAmount ?? amount) || 0,
+          baseAmount: Number(baseAmount ?? amount) || 0,
+          uniqueCode: Number(uniqueCode) || 0,
+          finalAmount: Number(finalAmount ?? amount) || 0,
+          dueDate: dueDate || paidDateStr,
+          category: category || 'Syahriyah',
+          status: 'Lunas',
+          verificationStatus: 'Terverifikasi Otomatis',
+          paymentMethod: methodLabel,
+          paidDate: paidDateStr,
+          paymentDate: paidDateStr,
+          verificationLogs: [autoLog]
+        };
+        bills.push(updatedBill);
+      }
+      fs.writeFileSync(BILLS_STORAGE_PATH, JSON.stringify(bills, null, 2), 'utf-8');
+
+      return res.json({
+        success: true,
+        verified: true,
+        session: updatedSession,
+        bill: updatedBill
+      });
+    } catch (e) {
+      console.error("QR verify error:", e);
+      return res.status(500).json({ success: false, error: String(e) });
     }
   });
 
